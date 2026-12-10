@@ -1,10 +1,11 @@
 # A CPU tracer for the Gambatte core: plan
 
-Status: M1 (registers and cycles) and M2 (the trace) are implemented on the
-local branch `feature/cpu-trace`, with the harness options they need; the
-gate legs of M3, the documents of M4 and the optional M5 and M6 are not done
-yet. This page says what a fork of this core would add, why each piece is
-shaped the way it is, what proves it, and what is the owner's to decide.
+Status: M1 (registers and cycles), M2 (the trace) and the M3 gate legs for
+them are implemented on the local branch `feature/cpu-trace`, with the
+harness options they need; the documents of M4 and the optional M5 and M6
+are not done yet. This page says what a fork of this core would add, why
+each piece is shaped the way it is, what proves it, and what is the owner's
+to decide.
 
 ## What is asked
 
@@ -396,9 +397,10 @@ whole gate and publishes a package.
 
 ## Test plan
 
-The existing gate runs 52 checks: 43 pass and 9 skip on this machine (no boot
-ROMs, no games). The new legs follow its habits: name what is compared, compare
-the machine and the stream of digests, and break each leg once to see it fail.
+The gate ran 52 checks before this work (43 pass, 9 skip on this machine: no
+boot ROMs, no games); with the M3 legs below it runs 61 (52 pass, 9 skip).
+The new legs follow its habits: name what is compared, compare the machine
+and the stream of digests, and break each leg once to see it fail.
 
 Add to `waterbox/run-gate.sh`, with the harness options M2 adds for the trace
 and M6 adds for watch counting:
