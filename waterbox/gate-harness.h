@@ -29,6 +29,16 @@
  *                              DIR/frames.raw and its sound (16-bit pairs)
  *                              to DIR/audio.raw, to compare with another
  *                              emulator's
+ *          --trace-out FILE    the CPU trace, drained every frame exactly
+ *                              as the engine drains it (one line a record)
+ *          --trace-from N      trace from frame N (default 1)
+ *          --trace-frames N    trace for N frames, then stop (0 = to the end)
+ *          --trace-hold        do not drain between frames; drain once at
+ *                              the end (to fill the core's trace buffer)
+ *          --dump-registers    print the register count, each register and
+ *                              the executed-cycle count after the run
+ *          --set-register INDEX:VALUE[:FRAME]
+ *                              write a register before FRAME (default 1)
  * SPDX-License-Identifier: MIT
  */
 #ifndef GATE_HARNESS_H
@@ -71,6 +81,21 @@ struct gate_core
 	const char *(*save_name)(int i);
 	int64_t (*save_size)(int i);
 	const uint8_t *(*save_data)(int i);
+	/* the debugger tooling (registers and trace); any may be NULL when the
+	 * core has no such export, and the options that need one then fail */
+	void (*trace_set_enabled)(int32_t on);
+	int32_t (*trace_line_count)(void);
+	const char *(*trace_buffer)(void);
+	int32_t (*trace_used_bytes)(void); /* NULL: walk the lines instead */
+	void (*trace_clear)(void);
+	int32_t (*trace_overflow)(void);
+	const char *(*trace_header)(void);
+	int32_t (*register_count)(void);
+	const char *(*register_name)(int32_t i);
+	int32_t (*register_bits)(int32_t i);
+	int64_t (*register_value)(int32_t i);
+	void (*register_set)(int32_t i, int64_t value);
+	int64_t (*executed_cycles)(void);
 };
 
 #define GATE_MAX_PRESS 32
@@ -95,6 +120,13 @@ struct gate_opts
 	const char *vidOut;
 	const char *savedataOut;
 	const char *avStream;
+	const char *traceOut;
+	long traceFrom;
+	long traceFrames;
+	int traceHold;
+	int dumpRegisters;
+	int regSets;
+	struct { int index; int64_t value; long frame; } regSet[16];
 };
 
 static uint64_t gate_fnv(uint64_t h, const void *p, size_t n)
@@ -110,6 +142,7 @@ static int gate_parse_opts(int argc, char **argv, int first, struct gate_opts *o
 	memset(o, 0, sizeof *o);
 	o->frames = 60;
 	o->report = 10;
+	o->traceFrom = 1;
 	for (int i = first; i < argc; i++)
 	{
 		if (!strcmp(argv[i], "--frames") && i + 1 < argc) o->frames = strtol(argv[++i], 0, 0);
@@ -171,6 +204,35 @@ static int gate_parse_opts(int argc, char **argv, int first, struct gate_opts *o
 		else if (!strcmp(argv[i], "--vid-out") && i + 1 < argc) o->vidOut = argv[++i];
 		else if (!strcmp(argv[i], "--savedata-out") && i + 1 < argc) o->savedataOut = argv[++i];
 		else if (!strcmp(argv[i], "--av-stream") && i + 1 < argc) o->avStream = argv[++i];
+		else if (!strcmp(argv[i], "--trace-out") && i + 1 < argc) o->traceOut = argv[++i];
+		else if (!strcmp(argv[i], "--trace-from") && i + 1 < argc) o->traceFrom = strtol(argv[++i], 0, 0);
+		else if (!strcmp(argv[i], "--trace-frames") && i + 1 < argc) o->traceFrames = strtol(argv[++i], 0, 0);
+		else if (!strcmp(argv[i], "--trace-hold")) o->traceHold = 1;
+		else if (!strcmp(argv[i], "--dump-registers")) o->dumpRegisters = 1;
+		else if (!strcmp(argv[i], "--set-register") && i + 1 < argc && o->regSets < 16)
+		{
+			char *s = argv[++i], *end;
+			long idx = strtol(s, &end, 0);
+			long long val = 0;
+			long frame = 1;
+			int ok = end != s && *end == ':';
+			if (ok)
+			{
+				char *v = end + 1;
+				val = strtoll(v, &end, 0);
+				ok = end != v;
+			}
+			if (ok && *end == ':') frame = strtol(end + 1, &end, 0);
+			if (!ok || *end != '\0')
+			{
+				fprintf(stderr, "--set-register wants INDEX:VALUE[:FRAME]\n");
+				return 0;
+			}
+			o->regSet[o->regSets].index = (int)idx;
+			o->regSet[o->regSets].value = (int64_t)val;
+			o->regSet[o->regSets].frame = frame;
+			o->regSets++;
+		}
 		else if (!strcmp(argv[i], "--rerecord") || !strcmp(argv[i], "--session") || !strcmp(argv[i], "--rewind")) ; /* run-wbx's */
 		else
 		{
@@ -235,6 +297,44 @@ static uint64_t gate_ram_hash(const struct gate_core *c)
 	return h;
 }
 
+/* Drain the core's trace buffer into the file, one line a record, and
+ * clear it - what the engine does once a frame. Returns the line count. */
+static long gate_trace_drain(const struct gate_core *c, FILE *traceFile, int *overflow)
+{
+	const int32_t lines = c->trace_line_count();
+	const char *buf = lines > 0 ? c->trace_buffer() : NULL;
+	const int32_t used = buf && c->trace_used_bytes ? c->trace_used_bytes() : -1;
+	long written = 0;
+	if (buf && used > 0)
+	{
+		const char *p = buf, *end = buf + used;
+		while (p < end)
+		{
+			const char *z = memchr(p, '\0', (size_t)(end - p));
+			const char *recEnd = z ? z : end;
+			fwrite(p, 1, (size_t)(recEnd - p), traceFile);
+			fputc('\n', traceFile);
+			written++;
+			p = recEnd + 1;
+		}
+	}
+	else if (buf)
+	{
+		const char *p = buf;
+		for (int32_t i = 0; i < lines; i++)
+		{
+			const size_t n = strlen(p);
+			fwrite(p, 1, n, traceFile);
+			fputc('\n', traceFile);
+			written++;
+			p += n + 1;
+		}
+	}
+	if (c->trace_overflow && c->trace_overflow()) *overflow = 1;
+	c->trace_clear();
+	return written;
+}
+
 static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 {
 	if (c->init() != 1)
@@ -256,6 +356,33 @@ static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 	long lag = 0;
 	FILE *inputs = NULL;
 	if (o->inputs && !(inputs = fopen(o->inputs, "rb"))) { fprintf(stderr, "cannot read %s\n", o->inputs); return 1; }
+	/* the trace: drained after every traced frame, as the engine drains
+	 * it, and written one line a record */
+	FILE *traceFile = NULL;
+	long traceLines = 0;
+	int traceOverflow = 0, tracing = 0;
+	if (o->traceOut)
+	{
+		if (!c->trace_set_enabled || !c->trace_line_count || !c->trace_buffer || !c->trace_clear)
+		{
+			fprintf(stderr, "the core has no trace exports\n");
+			return 1;
+		}
+		traceFile = fopen(o->traceOut, "wb");
+		if (!traceFile) { fprintf(stderr, "cannot write %s\n", o->traceOut); return 1; }
+		if (c->trace_header)
+			printf("trace-header %s\n", c->trace_header());
+	}
+	if (o->dumpRegisters && !c->register_count)
+	{
+		fprintf(stderr, "the core has no register exports\n");
+		return 1;
+	}
+	if (o->regSets && !c->register_set)
+	{
+		fprintf(stderr, "the core cannot write registers\n");
+		return 1;
+	}
 	FILE *avFrames = NULL, *avAudio = NULL;
 	if (o->avStream)
 	{
@@ -268,7 +395,22 @@ static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 	}
 	for (long f = 1; f <= o->frames; f++)
 	{
+		/* after pre_frame: a state load there rewrites the guest's memory,
+		 * tracing flag and register writes included */
 		if (c->pre_frame) c->pre_frame();
+		if (traceFile && !tracing && f >= o->traceFrom &&
+		    (o->traceFrames <= 0 || f < o->traceFrom + o->traceFrames))
+		{
+			c->trace_set_enabled(1);
+			tracing = 1;
+		}
+		for (int r = 0; r < o->regSets; r++)
+			if (f == o->regSet[r].frame)
+			{
+				c->register_set(o->regSet[r].index, o->regSet[r].value);
+				printf("set-register %d %lld at frame %ld\n", o->regSet[r].index,
+				       (long long)o->regSet[r].value, f);
+			}
 		if (o->exercise) gate_exercise(c, f, held);
 		/* the exercise moves every live axis too: a slow sweep, the same in
 		 * both flavors */
@@ -308,6 +450,23 @@ static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 				for (long at = 0; at < o->poke[p].length; at++)
 					c->bus_poke((int32_t)(o->poke[p].address + at), o->poke[p].value);
 		c->frame();
+		if (tracing && !o->traceHold)
+		{
+			traceLines += gate_trace_drain(c, traceFile, &traceOverflow);
+			if (o->traceFrames > 0 && f - o->traceFrom + 1 >= o->traceFrames)
+			{
+				c->trace_set_enabled(0);
+				tracing = 0;
+			}
+		}
+		else if (tracing && o->traceFrames > 0 && f - o->traceFrom + 1 >= o->traceFrames)
+		{
+			/* held, but the traced frames are done: drain what fits now
+			 * (disabling alone would clear the buffer) */
+			traceLines += gate_trace_drain(c, traceFile, &traceOverflow);
+			c->trace_set_enabled(0);
+			tracing = 0;
+		}
 		if (!c->input_was_read()) lag++;
 		if (avFrames)
 		{
@@ -337,6 +496,28 @@ static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 	}
 	if (avFrames) { fclose(avFrames); fclose(avAudio); }
 	if (inputs) fclose(inputs);
+	if (traceFile)
+	{
+		if (tracing && o->traceHold)
+			traceLines += gate_trace_drain(c, traceFile, &traceOverflow);
+		if (tracing) c->trace_set_enabled(0);
+		fclose(traceFile);
+		printf("trace lines %ld overflow %d\n", traceLines, traceOverflow);
+	}
+	if (o->dumpRegisters)
+	{
+		const int32_t n = c->register_count();
+		printf("registers %d cycles %lld\n", n,
+		       c->executed_cycles ? (long long)c->executed_cycles() : -1LL);
+		for (int32_t i = 0; i < n; i++)
+		{
+			const char *name = c->register_name ? c->register_name(i) : "";
+			printf("register %d '%s' %d %lld\n", i, name ? name : "",
+			       c->register_bits ? c->register_bits(i) : 32,
+			       (long long)c->register_value(i));
+		}
+		fflush(stdout);
+	}
 	for (int d = 0; d < o->dumps; d++)
 	{
 		const char *name = o->dumpDomain[d], *path = o->dumpPath[d];
