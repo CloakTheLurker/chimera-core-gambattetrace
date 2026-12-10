@@ -370,6 +370,105 @@ printed with each report) and up to 8 `--dump-domain`.
 Test script: 55 passed, 0 failed, 0 skipped. The game stays in the ignored
 local folder; on CI the test is skipped.
 
+## 2026-12-10: a CPU tracer: registers and the trace (M1 to M4)
+
+The owner asked for the tracer planned in TRACING-PLAN.md, in stages: M1
+registers and cycles, M2 the trace, M3 the gate legs, M4 the documents and
+the frontend leg. It is on the local branch feature/cpu-trace (M1 and M2 in
+255265b, M3 in cdd0e82); this pull request offers it upstream, as
+the plan's M7 proposed.
+
+### What was added
+
+All in the adapter (waterbox/cinterface.cpp) and the shared gate harness;
+libgambatte is unchanged, so patches/ stays empty.
+
+- **Registers**: from libgambatte's getRegs and setRegs, ten a Game Boy (A,
+  F, B, C, D, E, H, L, SP, PC), named P1 A to P4 PC on a link machine.
+  SetRegisterValue is a void export, as the engine and miniBox's
+  kit.registers window call it: its presence is what says registers can
+  be written. GetExecutedCycles is the first Game Boy's timeNow times
+  two (dividers run at 2^21 a second, processor cycles at twice that).
+- **The trace**: libgambatte's setTraceCallback, one small callback a
+  Game Boy (the callback carries no context), into an 8 MiB invisible
+  buffer the engine drains once a frame. Each record is NUL-terminated
+  text with no newline of its own, which is the drain's contract in
+  both frontends, split by a tab into what executed and the state
+  around it. PC is the address of the instruction about to run
+  (result[1] less one when the opcode was prefetched); OP prints the
+  opcode and its operand bytes in the order they sit in memory. On
+  overflow appending stops and the flag is left for the frontend.
+- **The package** gains miniBox's kit.registers and kit.trace windows by
+  itself (add-windows.py adds them for the exports core.wbx has);
+  waterbox.config needed no window declared by hand.
+- **The runners** gained --trace-out, --trace-from, --trace-frames,
+  --trace-hold, --dump-registers and --set-register in gate-harness.h,
+  so the gate drains the trace every frame as the engine does.
+
+Two corrections to the plan came from reading the engine as built:
+SetRegisterValue returns nothing (above), and the buffer's counters are
+invisible memory too, so a savestate carries none of them (the engine
+re-asserts the tracing flag and clears the buffer after a load anyway).
+
+### Measured
+
+Tracing the test program (600 frames, the harness draining to /dev/null):
+with snprintf a traced frame took 12.3 ms against about 1 ms untraced,
+past the plan's threshold, so the formatter is a fixed-width hex writer:
+3.7 ms a frame traced natively, 17.9 ms in the sandbox (untraced 6.0 ms
+there; run-wbx overhead included). The writer's output is byte-identical
+to the snprintf version's. A single console makes about 6,600 lines a
+frame here; a LINK4 machine about 26,300, which is why the buffer is
+8 MiB and not the 1 MiB of the quickNES precedent.
+
+### Tests
+
+The gate is 61 checks: 52 passed, 0 failed, 9 skipped (the 43 before plus
+nine new: trace:available, trace:lines, trace:determinism, trace:overflow,
+trace:load, trace:link, registers:read, registers:write,
+registers:cycles). Highlights: native and sandbox traces byte for byte
+the same (65,832 lines over 10 frames; 3,949,528 over 600); every line's
+OP bytes are the ROM's own at that PC; tracing on against off changes
+no digest, register or cycle count; a LINK4 machine held 10 frames
+without a drain keeps 125,196 of 263,284 lines and sets the overflow
+flag; a state loaded into a new sandbox resumes tracing and the trace
+is the uninterrupted run's (394,572 lines); writing PC=0150 at frame 30
+restarts the test program (frame count 31 against 59); 600 frames give
+42,129,900 cycles (600 x 70,224 less the first frame's short start).
+
+Broken on purpose, each seen to fail: operand bytes swapped in the
+formatter (trace:lines: 65,582 mismatched lines); SetRegisterValue a
+no-op (registers:write); GetRegisterValue and GetExecutedCycles
+returning 0 (registers:read and registers:cycles; a whole gate run
+against that build read 47 passed, 5 failed, 9 skipped).
+
+### Where it was run
+
+- Linux (WSL2, gcc 13.3): both builds, the package, and the full gate
+  above, native and sandbox.
+- The package installed into the CSX checkout's Cores folder from the
+  same core.wbx, and the gate's engine legs passed in the headless
+  runner (the Linux build, under WSL). No Windows run of the trace
+  was made.
+- Chimera's window was not driven. This machine has no Qt window build
+  of Chimera (the checkout here is the CSX fork, which has no Qt UI
+  source), and the CSX window's MCP server starts by hand (Tools > MCP
+  Server), so neither could be scripted for a leg here.
+
+### Not done
+
+- **The window leg.** tests/run-frontend.sh reports window:trace SKIP,
+  with the reason said: a core's own windows cannot be opened from a
+  headless run or from Lua (verified in upstream's source: the Lua
+  tool list excludes a core's tools, issue 610, and openCoreWindow is
+  called from QML only). If Chimera grows a scriptable way to open a
+  core window, the leg can run it; until then the trace is proven at
+  the core exports the windows read, and by the engine legs.
+- M5 (mnemonics in the left column) and M6 (breakpoints and
+  watchpoints) are optional and not done.
+- No game was run with tracing on. The traces measured are the test
+  program's and the link test programs'.
+
 ## 2026-12-11: the picture and the drawing switch are in no state
 
 Chimera's Turbo seek runs frames without drawing them

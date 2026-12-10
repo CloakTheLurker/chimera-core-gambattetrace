@@ -11,6 +11,12 @@
 #  - two Game Boys linked run in the window side by side and leave the
 #    headless runner's memory, and the New Project window's question of
 #    which console each linked Game Boy is gets the core's answer;
+#  - the trace in the window: skipped, because a core's own windows
+#    (its Trace Logger) cannot be opened from a headless run or from
+#    Lua - Chimera's Lua tool list excludes them (issue 610) and
+#    openCoreWindow is called from QML only - so there is nothing for
+#    a script to drive; the trace is proven by the gate's trace legs
+#    and the engine legs instead (docs/PLAN.md, 2026-12-10);
 #  - a game of yours (tests/games-local/, the first .gbc) runs with the Game
 #    Boy Color's boot ROM from Chimera's firmware (tests/roms-local/
 #    cgb_boot.bin) and leaves the headless runner's memory.
@@ -177,6 +183,9 @@ if python3 -c "import json, sys; v = json.load(open(sys.argv[1]))['values']; sys
 else
 	report "window:suggest" FAIL "the answer was: $(cat "$work/suggest.out" "$work/suggest.err" | tr '\n' ' ' | cut -c1-200)"
 fi
+
+# ---- the trace in the window: nothing to drive (see the header)
+report "window:trace" SKIP "a core's Trace Logger window cannot be opened from Lua or a headless run (Chimera issue 610: core windows are not Lua tools); the trace is covered by the gate's trace legs"
 
 # ---- a game of yours, with the Game Boy Color's boot ROM from Chimera's firmware
 game="$(ls "$root"/tests/games-local/*.gbc 2> /dev/null | head -1)"

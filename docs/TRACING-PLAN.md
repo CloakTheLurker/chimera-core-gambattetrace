@@ -1,11 +1,14 @@
 # A CPU tracer for the Gambatte core: plan
 
-Status: M1 (registers and cycles), M2 (the trace) and the M3 gate legs for
-them are implemented on the local branch `feature/cpu-trace`, with the
-harness options they need; the documents of M4 and the optional M5 and M6
-are not done yet. This page says what a fork of this core would add, why
-each piece is shaped the way it is, what proves it, and what is the owner's
-to decide.
+Status: M1 (registers and cycles), M2 (the trace), the M3 gate legs and the
+M4 documents are done on the local branch `feature/cpu-trace`, with the
+harness options they need. The M4 frontend window leg is a SKIP in
+tests/run-frontend.sh: a core's windows cannot be opened from Lua or a
+headless run (Chimera issue 610), verified in upstream's source, and this
+machine has no Qt window build to drive by hand either. The optional M5
+and M6 are not done. This page says what a fork of this core would add,
+why each piece is shaped the way it is, what proves it, and what is the
+owner's to decide.
 
 ## What is asked
 
