@@ -376,6 +376,98 @@ nat lsgb lsgb --frames 1
 check "refused:link" "a Game Boy Link machine with a game missing is refused and names the player, and a Super Game Boy cannot be linked" \
 	sh -c "grep -q 'Init failed.*error.no_file_player[^a-z]2' '$work/lone.out' '$work/lone.err' && grep -q 'Init failed.*error.sgb_link' '$work/lsgb.out' '$work/lsgb.err'"
 
+# ------------------------------------------------- the trace and the registers
+# The harness drains the trace every frame as the engine does. The sandbox
+# trace must be the native trace byte for byte, every line's OP bytes the
+# ROM's own bytes at that PC, and tracing must not change the run.
+nat trav t --frames 10 --trace-from 5 --trace-frames 2 --trace-out "$work/trav.txt"
+nat trav0 t --frames 10 --trace-from 20 --trace-out "$work/trav0.txt"
+check "trace:available" "the trace exports answer (header '$(grep '^trace-header' "$work/trav.out" | cut -d' ' -f2-)'); tracing on for frames 5-6 leaves lines in the buffer ($(grep '^trace lines' "$work/trav.out")), and a window that never opens leaves it empty ($(grep '^trace lines' "$work/trav0.out"))" \
+	sh -c "[ -s '$work/trav.txt' ] && [ ! -s '$work/trav0.txt' ] && grep -q '^trace-header .' '$work/trav.out' && grep -q '^trace lines [1-9]' '$work/trav.out' && grep -q '^trace lines 0 overflow 0' '$work/trav0.out'"
+
+nat trln t --frames 70 --trace-from 51 --trace-frames 10 --trace-out "$work/trln.txt"
+box trlnb t --frames 70 --trace-from 51 --trace-frames 10 --trace-out "$work/trln-box.txt"
+trln_ok="$(python3 - "$progs/testprog.gb" "$work/trln.txt" <<'PY'
+import re, sys
+rom = open(sys.argv[1], "rb").read()
+pat = re.compile(r"^PC:([0-9A-F]{4})  OP:([0-9A-F]{2}(?: [0-9A-F]{2}){0,2})\tAF:([0-9A-F]{4}) BC:([0-9A-F]{4}) DE:([0-9A-F]{4}) HL:([0-9A-F]{4}) SP:([0-9A-F]{4}) LY:([0-9A-F]{2})$")
+bad = n = 0
+for line in open(sys.argv[2]):
+    m = pat.match(line.rstrip("\n")); n += 1
+    if not m:
+        bad += 1; continue
+    pc = int(m.group(1), 16)
+    ops = [int(x, 16) for x in m.group(2).split()]
+    if pc < 0x8000 and ops != list(rom[pc:pc + len(ops)]): bad += 1
+print("ok" if bad == 0 and n >= 10000 else "bad=%d lines=%d" % (bad, n))
+PY
+)"
+check "trace:lines" "10 traced frames: $(wc -l < "$work/trln.txt") lines, every one 'PC:.... OP:..' with its operand bytes, a tab, then 'AF:.... BC:.... DE:.... HL:.... SP:.... LY:..', and the OP bytes are the ROM's own at that PC ($trln_ok); the sandbox trace is the native one word for word" \
+	sh -c "cmp -s '$work/trln.txt' '$work/trln-box.txt' && [ '$trln_ok' = ok ]"
+
+nat detr0 t --frames 600 --report 10 --press 0:100:20 --dump-registers --dump-domain WRAM "$work/detr0.wram"
+nat detr1 t --frames 600 --report 10 --press 0:100:20 --dump-registers --dump-domain WRAM "$work/detr1.wram" --trace-out "$work/detr.txt" --trace-from 50 --trace-frames 11
+box detr1b t --frames 600 --report 10 --press 0:100:20 --dump-registers --trace-out "$work/detr-box.txt" --trace-from 50 --trace-frames 11
+for n in detr0 detr1 detr1b; do stream "$work/$n.out" > "$work/$n.stream"; grep -E '^(registers|register)' "$work/$n.out" > "$work/$n.regs"; done
+check "trace:determinism" "600 frames with Up pressed, tracing on for frames 50-60 against off: the same $(wc -l < "$work/detr0.stream") digests of memory, picture and sound, the same WRAM, and the same registers and executed cycles, native and sandbox" \
+	sh -c "cmp -s '$work/detr0.stream' '$work/detr1.stream' && cmp -s '$work/detr0.stream' '$work/detr1b.stream' && cmp -s '$work/detr0.wram' '$work/detr1.wram' && cmp -s '$work/detr0.regs' '$work/detr1.regs' && cmp -s '$work/detr0.regs' '$work/detr1b.regs' && cmp -s '$work/detr.txt' '$work/detr-box.txt'"
+
+nat ovf l4 --frames 12 --trace-frames 10 --trace-hold --trace-out "$work/ovf.txt"
+nat ovf2 l4 --frames 12 --trace-frames 10 --trace-out "$work/ovf2.txt"
+ovf_held="$(grep '^trace lines' "$work/ovf.out")"; ovf_free="$(grep '^trace lines' "$work/ovf2.out")"
+ovf_held_n="$(echo "$ovf_held" | awk '{print $3}')"; ovf_free_n="$(echo "$ovf_free" | awk '{print $3}')"
+check "trace:overflow" "a LINK4 machine traced 10 frames without a drain: the 8 MiB buffer fills and keeps what fits ($(wc -c < "$work/ovf.txt") bytes, $ovf_held) with the overflow flag set; drained every frame the same tracing does not overflow ($ovf_free)" \
+	sh -c "echo '$ovf_held' | grep -q 'overflow 1' && echo '$ovf_free' | grep -q 'overflow 0' && [ \"\$(wc -c < '$work/ovf.txt')\" -le 8388608 ] && [ '$ovf_free_n' -gt '$ovf_held_n' ]"
+
+nat trld0 t --frames 60 --trace-out "$work/trld0.txt"
+box trld1 t --frames 60 --session --trace-out "$work/trld1.txt"
+check "trace:load" "a state saved at frame 30 and loaded into a new sandbox: tracing goes on in the new machine (the buffer and its counters are in no state) and the trace is the uninterrupted run's ($(wc -l < "$work/trld1.txt") lines)" \
+	sh -c "cmp -s '$work/trld0.txt' '$work/trld1.txt' && grep -q '^trace lines [1-9]' '$work/trld1.out'"
+
+nat trlk l2 --frames 40 --trace-from 11 --trace-frames 5 --trace-out "$work/trlk.txt"
+box trlkb l2 --frames 40 --trace-from 11 --trace-frames 5 --trace-out "$work/trlk-box.txt"
+trlk_ok="$(python3 - "$progs/master.gb" "$progs/slave.gb" "$work/trlk.txt" <<'PY'
+import re, sys
+roms = {1: open(sys.argv[1], "rb").read(), 2: open(sys.argv[2], "rb").read()}
+pat = re.compile(r"^P([1-4]) PC:([0-9A-F]{4})  OP:([0-9A-F]{2}(?: [0-9A-F]{2}){0,2})\tAF:([0-9A-F]{4}) BC:([0-9A-F]{4}) DE:([0-9A-F]{4}) HL:([0-9A-F]{4}) SP:([0-9A-F]{4}) LY:([0-9A-F]{2})$")
+bad = counts = n = 0
+counts = {1: 0, 2: 0}
+for line in open(sys.argv[3]):
+    m = pat.match(line.rstrip("\n")); n += 1
+    if not m:
+        bad += 1; continue
+    p = int(m.group(1)); counts[p] = counts.get(p, 0) + 1
+    pc = int(m.group(2), 16)
+    ops = [int(x, 16) for x in m.group(3).split()]
+    if pc < 0x8000 and ops != list(roms[p][pc:pc + len(ops)]): bad += 1
+print("ok" if bad == 0 and counts.get(1, 0) >= 1000 and counts.get(2, 0) >= 1000 else "bad=%d counts=%s" % (bad, counts))
+PY
+)"
+check "trace:link" "two linked Game Boys traced 5 frames: $(grep -c '^P1 ' "$work/trlk.txt") lines prefixed P1 and $(grep -c '^P2 ' "$work/trlk.txt") P2, each line's OP bytes its own ROM's at that PC ($trlk_ok); the sandbox trace is the same" \
+	sh -c "cmp -s '$work/trlk.txt' '$work/trlk-box.txt' && [ '$trlk_ok' = ok ]"
+
+nat rgr t --frames 60 --dump-registers
+box rgrb t --frames 60 --dump-registers
+grep -E '^(registers|register)' "$work/rgr.out" > "$work/rgr.regs"
+grep -E '^(registers|register)' "$work/rgrb.out" > "$work/rgrb.regs"
+rgr_sp="$(grep "^register 8 " "$work/rgr.out" | awk '{print $5}')"
+rgr_de="$(grep "^register 4 " "$work/rgr.out" | awk '{print $5}')"
+rgr_pc="$(grep "^register 9 " "$work/rgr.out" | awk '{print $5}')"
+check "registers:read" "after 60 frames, native and sandbox the same registers: SP is $rgr_sp (the program's 0xFFFE, never changed), DE is $rgr_de (its power-on 0x00D8, never written by the program), PC is $rgr_pc, inside the program" \
+	sh -c "[ '$rgr_sp' = 65534 ] && [ '$rgr_de' = 216 ] && [ '$rgr_pc' -ge 336 ] && [ '$rgr_pc' -lt 16384 ] && cmp -s '$work/rgr.regs' '$work/rgrb.regs' && grep -q '^registers 10 ' '$work/rgr.out'"
+
+nat wrw0 t --frames 60 --dump-domain WRAM "$work/wrw0.wram"
+nat wrw1 t --frames 60 --dump-domain WRAM "$work/wrw1.wram" --set-register 9:0x150:30
+box wrw1b t --frames 60 --dump-domain WRAM "$work/wrw1-box.wram" --set-register 9:0x150:30
+nat wrw2 t --frames 60 --dump-registers --set-register 8:0xFF00:30
+check "registers:write" "PC written to the program's start (0x150) at frame 30: the program starts again there (its frame count is $(r "$work/wrw1.wram" frames) against $(r "$work/wrw0.wram" frames) without), in the sandbox too; SP written to 0xFF00 at frame 30 is still 0xFF00 at frame 60 (the program never writes SP)" \
+	sh -c "[ '$(r "$work/wrw1.wram" frames)' -lt '$(r "$work/wrw0.wram" frames)' ] && cmp -s '$work/wrw1.wram' '$work/wrw1-box.wram' && grep -q \"^register 8 'SP' 16 65280\" '$work/wrw2.out'"
+
+nat cyc t --frames 600 --report 600 --dump-registers
+cyc_n="$(grep '^registers' "$work/cyc.out" | awk '{print $4}')"
+check "registers:cycles" "600 frames advance the executed-cycle count to $cyc_n (600 x 70,224 = 42134400; the first frame is cut short where the machine starts)" \
+	sh -c "[ '$cyc_n' -gt 42064176 ] && [ '$cyc_n' -le 42134400 ]"
+
 # ------------------------------------------------- what is refused
 mkdir -p "$work/none"
 printf '{"game":[]}' > "$work/none/slots"; printf '{}' > "$work/none/settings"
