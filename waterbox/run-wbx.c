@@ -41,6 +41,8 @@ static intptr_t mem_read(uintptr_t ud, uint8_t *d, uintptr_t n)
 }
 
 typedef int (MB_GUEST_ABI *intfn)(void);
+typedef void (MB_GUEST_ABI *voidfn)(void);
+typedef void (MB_GUEST_ABI *regsetfn)(int32_t, int64_t);
 typedef void (MB_GUEST_ABI *framefn)(uint64_t);
 typedef void (MB_GUEST_ABI *setfn)(int32_t, int32_t);
 typedef void (MB_GUEST_ABI *voidfn_i)(int);
@@ -97,6 +99,14 @@ static uintptr_t proc(mb_host *h, const char *n)
 	return r.data;
 }
 
+/* an export the core may not have: 0 when it has none */
+static uintptr_t opt_proc(mb_host *h, const char *n)
+{
+	mb_return r;
+	wbx_get_proc_addr(h, n, &r);
+	return r.error_message[0] || !r.data ? 0 : r.data;
+}
+
 static int core_init(void) { return g_Init(); }
 static int core_init_done(void) { return 1; } /* boot happens before Seal, not in gate_run */
 static const char *core_load_error(void) { return (const char *)g_GetLoadError(); }
@@ -138,6 +148,32 @@ static const uint8_t *core_bus_read(int64_t addr, int32_t len) { return (const u
 typedef void (MB_GUEST_ABI *buspokefn)(int32_t, int32_t, int32_t);
 static buspokefn g_PokeBus;
 static void core_bus_poke(int32_t addr, int32_t value) { g_PokeBus(0, addr, value); }
+
+/* the debugger tooling, resolved optionally: a core without it runs as
+ * before, and the harness options that need it say so */
+static voidfn_i g_TraceSetEnabled;
+static i32fn g_TraceLines, g_TraceUsed, g_TraceOverflow;
+static ptrfn g_TraceBuffer, g_TraceHeader;
+static voidfn g_TraceClear;
+static i32fn g_RegCount;
+static ptrfn_i g_RegName;
+static intfn_i g_RegBits;
+static i64fn_i g_RegValue;
+static regsetfn g_RegSet;
+static u64fn g_Cycles;
+static void core_trace_set_enabled(int32_t on) { g_TraceSetEnabled(on); }
+static int32_t core_trace_lines(void) { return g_TraceLines(); }
+static const char *core_trace_buffer(void) { return (const char *)g_TraceBuffer(); }
+static int32_t core_trace_used(void) { return g_TraceUsed(); }
+static void core_trace_clear(void) { g_TraceClear(); }
+static int32_t core_trace_overflow(void) { return g_TraceOverflow(); }
+static const char *core_trace_header(void) { return (const char *)g_TraceHeader(); }
+static int32_t core_reg_count(void) { return g_RegCount(); }
+static const char *core_reg_name(int32_t i) { return (const char *)g_RegName(i); }
+static int32_t core_reg_bits(int32_t i) { return g_RegBits(i); }
+static int64_t core_reg_value(int32_t i) { return g_RegValue(i); }
+static void core_reg_set(int32_t i, int64_t v) { g_RegSet(i, v); }
+static int64_t core_cycles(void) { return (int64_t)g_Cycles(); }
 
 static void core_pre_frame(void)
 {
@@ -265,6 +301,19 @@ static void resolve_exports(void)
 	g_GetBusRanges = (busrangesfn)proc(g_host, "GetBusRanges");
 	g_ReadBus = (busreadfn)proc(g_host, "ReadBus");
 	g_PokeBus = (buspokefn)proc(g_host, "PokeBus");
+	g_TraceSetEnabled = (voidfn_i)opt_proc(g_host, "TraceSetEnabled");
+	g_TraceLines = (i32fn)opt_proc(g_host, "TraceGetLineCount");
+	g_TraceBuffer = (ptrfn)opt_proc(g_host, "TraceGetBuffer");
+	g_TraceUsed = (i32fn)opt_proc(g_host, "TraceGetUsedBytes");
+	g_TraceClear = (voidfn)opt_proc(g_host, "TraceClear");
+	g_TraceOverflow = (i32fn)opt_proc(g_host, "TraceGetOverflow");
+	g_TraceHeader = (ptrfn)opt_proc(g_host, "TraceGetHeader");
+	g_RegCount = (i32fn)opt_proc(g_host, "GetRegisterCount");
+	g_RegName = (ptrfn_i)opt_proc(g_host, "GetRegisterName");
+	g_RegBits = (intfn_i)opt_proc(g_host, "GetRegisterBits");
+	g_RegValue = (i64fn_i)opt_proc(g_host, "GetRegisterValue");
+	g_RegSet = (regsetfn)opt_proc(g_host, "SetRegisterValue");
+	g_Cycles = (u64fn)opt_proc(g_host, "GetExecutedCycles");
 }
 
 int main(int argc, char **argv)
@@ -328,6 +377,19 @@ int main(int argc, char **argv)
 		.save_name = core_save_name,
 		.save_size = core_save_size,
 		.save_data = core_save_data,
+		.trace_set_enabled = g_TraceSetEnabled ? core_trace_set_enabled : NULL,
+		.trace_line_count = g_TraceLines ? core_trace_lines : NULL,
+		.trace_buffer = g_TraceBuffer ? core_trace_buffer : NULL,
+		.trace_used_bytes = g_TraceUsed ? core_trace_used : NULL,
+		.trace_clear = g_TraceClear ? core_trace_clear : NULL,
+		.trace_overflow = g_TraceOverflow ? core_trace_overflow : NULL,
+		.trace_header = g_TraceHeader ? core_trace_header : NULL,
+		.register_count = g_RegCount ? core_reg_count : NULL,
+		.register_name = g_RegName ? core_reg_name : NULL,
+		.register_bits = g_RegBits ? core_reg_bits : NULL,
+		.register_value = g_RegValue ? core_reg_value : NULL,
+		.register_set = g_RegSet ? core_reg_set : NULL,
+		.executed_cycles = g_Cycles ? core_cycles : NULL,
 	};
 
 	/* Init runs before Seal - the loaded machine is the sealed baseline */

@@ -65,6 +65,19 @@ static const int64_t *bus_ranges(void) { return GetBusRanges(0); }
 static const uint8_t *bus_read(int64_t addr, int32_t len) { return ReadBus(0, addr, len); }
 extern void PokeBus(int32_t bus, int32_t addr, int32_t value);
 static void bus_poke(int32_t addr, int32_t value) { PokeBus(0, addr, value); }
+extern void TraceSetEnabled(int32_t on);
+extern int32_t TraceGetLineCount(void);
+extern const char *TraceGetBuffer(void);
+extern int32_t TraceGetUsedBytes(void);
+extern void TraceClear(void);
+extern int32_t TraceGetOverflow(void);
+extern const char *TraceGetHeader(void);
+extern int32_t GetRegisterCount(void);
+extern const char *GetRegisterName(int32_t i);
+extern int32_t GetRegisterBits(int32_t i);
+extern int64_t GetRegisterValue(int32_t i);
+extern void SetRegisterValue(int32_t i, int64_t value);
+extern int64_t GetExecutedCycles(void);
 
 int main(int argc, char **argv)
 {
@@ -114,6 +127,19 @@ int main(int argc, char **argv)
 		.save_name = save_name,
 		.save_size = save_size,
 		.save_data = save_data,
+		.trace_set_enabled = TraceSetEnabled,
+		.trace_line_count = TraceGetLineCount,
+		.trace_buffer = TraceGetBuffer,
+		.trace_used_bytes = TraceGetUsedBytes,
+		.trace_clear = TraceClear,
+		.trace_overflow = TraceGetOverflow,
+		.trace_header = TraceGetHeader,
+		.register_count = GetRegisterCount,
+		.register_name = GetRegisterName,
+		.register_bits = GetRegisterBits,
+		.register_value = GetRegisterValue,
+		.register_set = SetRegisterValue,
+		.executed_cycles = GetExecutedCycles,
 	};
 	return gate_run(&c, &o);
 }

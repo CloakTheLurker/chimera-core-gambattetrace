@@ -92,6 +92,7 @@ struct Player
 };
 static gambatte::GB g_gb[kMaxGb];
 static Player g_p[kMaxGb];
+static void trace_install(int player);   // defined with the trace sink below
 static int g_count;            // Game Boys in the machine: 1, or 2 to 4 linked
 static bool g_link;            // a Game Boy Link machine
 static bool g_sgb;
@@ -485,6 +486,7 @@ static bool load_player(int i, Model model)
 		p.loadFlags |= gambatte::GB::NO_BIOS;
 
 	g_gb[i].setInputGetter(input_getter, (void *)(intptr_t)i);
+	trace_install(i);
 	const gambatte::LoadRes res = g_gb[i].load(rom, (std::size_t)size, p.loadFlags);
 	free(rom);
 	if (res != gambatte::LOADRES_OK)
@@ -648,6 +650,158 @@ static void link_frame(void)
 	}
 }
 
+// ---- CPU tracing and registers ----------------------------------------------
+// libgambatte's setTraceCallback hands each instruction's pre-execution
+// snapshot (result[1] PC, result[2] SP, result[3..10] A..L, result[11]
+// prefetched flag, result[12] packed opcode+operands, result[13] LY) to a
+// C callback with no context pointer, so each Game Boy gets its own small
+// function below. The lines go to an invisible buffer the engine drains
+// once a frame (TraceGetBuffer), as the Trace Logger window drinks it:
+// consecutive NUL-terminated strings, one per instruction, with no newline
+// of their own - the drain splits on the NUL, and a tab in a line splits
+// it into the window's two columns. When the PC is prefetched result[1] is
+// already past the fetch, so the printed PC is result[1]-1 in that case,
+// the address of the instruction about to run. Buffer and counters are
+// invisible, so no savestate carries them: a load is followed by the
+// engine re-asserting the tracing flag and clearing the buffer.
+enum { kTraceBytes = 8 << 20 };
+ECL_INVISIBLE static char g_trace[kTraceBytes];
+ECL_INVISIBLE static int g_traceUsed, g_traceLines, g_traceEnabled, g_traceOverflow;
+
+// operand bytes after the opcode, by plain opcode (generated from the
+// SM83 operand-length rule: d8/a8/r8 = 1, d16/a16 = 2; the CB row is
+// handled by the CB special case in trace_line)
+static const uint8_t kOpLen[256] = {
+	0,2,0,0,0,0,1,0,2,0,0,0,0,0,1,0, // 0x00
+	0,2,0,0,0,0,1,0,1,0,0,0,0,0,1,0, // 0x10
+	1,2,0,0,0,0,1,0,1,0,0,0,0,0,1,0, // 0x20
+	1,2,0,0,0,0,1,0,1,0,0,0,0,0,1,0, // 0x30
+	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, // 0x40
+	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, // 0x50
+	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, // 0x60
+	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, // 0x70
+	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, // 0x80
+	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, // 0x90
+	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, // 0xA0
+	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, // 0xB0
+	0,0,2,2,2,0,1,0,0,0,2,1,2,2,1,0, // 0xC0
+	0,0,2,0,2,0,1,0,0,0,2,0,2,0,1,0, // 0xD0
+	1,0,0,0,0,0,1,0,1,0,2,0,0,0,1,0, // 0xE0
+	1,0,0,0,0,0,1,0,1,0,2,0,0,0,1,0, // 0xF0
+};
+
+// A trace line is fixed-width hex with no padding to compute, so it is
+// written directly: snprintf per instruction measured roughly twelve
+// times the untraced frame time on the test program, which is past the
+// point where the format's cost is the tracing itself.
+static char *trace_hex(char *out, unsigned value, int digits)
+{
+	static const char hexd[] = "0123456789ABCDEF";
+	for (int i = digits - 1; i >= 0; i--)
+		*out++ = hexd[(value >> (i * 4)) & 0xF];
+	return out;
+}
+
+static char *trace_puts(char *out, const char *s)
+{
+	while (*s)
+		*out++ = *s++;
+	return out;
+}
+
+static void trace_line(int player, const unsigned *r)
+{
+	const unsigned op = r[12];
+	const unsigned opcode = op >> 16;
+	// result[12] packs operandHigh in bits 8..15 and operandLow below it.
+	// libgambatte reads a 16-bit operand's low byte first into the slot it
+	// calls operandHigh and its high byte second into operandLow, and a
+	// one-byte operand (and the CB prefix's second byte) into operandHigh,
+	// so printing the high slot first is the order the bytes sit in memory.
+	// Instructions that read no operand leave both slots holding their
+	// predecessor's bytes; the length table keeps the OP column honest.
+	const unsigned first = (op >> 8) & 0xFF;
+	const unsigned second = op & 0xFF;
+	const int oplen = opcode == 0xCB ? 1 : kOpLen[opcode & 0xFF];
+	// result[1] is pc before the opcode fetch; when prefetched_ is set the
+	// opcode was already fetched (pc is one past it), hence the -1 there
+	const unsigned pc = (r[1] - (r[11] ? 1 : 0)) & 0xFFFF;
+	// the longest line: "P4 PC:FFFF  OP:FF FF FF" then the register state
+	char line[80];
+	char *o = line;
+	if (g_link)
+	{
+		o = trace_puts(o, "P");
+		*o++ = (char)('1' + player);
+		o = trace_puts(o, " ");
+	}
+	o = trace_puts(o, "PC:");
+	o = trace_hex(o, pc, 4);
+	o = trace_puts(o, "  OP:");
+	o = trace_hex(o, opcode, 2);
+	if (oplen >= 1)
+	{
+		*o++ = ' ';
+		o = trace_hex(o, first, 2);
+	}
+	if (oplen >= 2)
+	{
+		*o++ = ' ';
+		o = trace_hex(o, second, 2);
+	}
+	o = trace_puts(o, "\tAF:");
+	o = trace_hex(o, r[3], 2);
+	o = trace_hex(o, r[8], 2);
+	o = trace_puts(o, " BC:");
+	o = trace_hex(o, r[4], 2);
+	o = trace_hex(o, r[5], 2);
+	o = trace_puts(o, " DE:");
+	o = trace_hex(o, r[6], 2);
+	o = trace_hex(o, r[7], 2);
+	o = trace_puts(o, " HL:");
+	o = trace_hex(o, r[9], 2);
+	o = trace_hex(o, r[10], 2);
+	o = trace_puts(o, " SP:");
+	o = trace_hex(o, r[2], 4);
+	o = trace_puts(o, " LY:");
+	o = trace_hex(o, r[13], 2);
+	const int n = (int)(o - line);
+	// one NUL-terminated record a line; on overflow stop appending and
+	// leave the flag for the frontend to report (the engine reads it
+	// before it clears the buffer on the drain)
+	if (g_traceUsed + n + 1 > kTraceBytes)
+	{
+		g_traceOverflow = 1;
+		return;
+	}
+	memcpy(g_trace + g_traceUsed, line, n);
+	g_traceUsed += n;
+	g_trace[g_traceUsed++] = '\0';
+	g_traceLines++;
+}
+
+template<int P> static void trace_cb(void *v) { trace_line(P, (const unsigned *)v); }
+static void (*const kTraceCbs[kMaxGb])(void *) = {
+	trace_cb<0>, trace_cb<1>, trace_cb<2>, trace_cb<3>,
+};
+
+static void trace_clear_buffer(void)
+{
+	g_traceUsed = g_traceLines = g_traceOverflow = 0;
+	g_trace[0] = '\0';
+}
+
+static void trace_install(int player)
+{
+	g_gb[player].setTraceCallback(g_traceEnabled ? kTraceCbs[player] : nullptr);
+}
+
+static void trace_install_all(void)
+{
+	for (int i = 0; i < kMaxGb; i++)
+		trace_install(i);
+}
+
 // ---- Chimera's calls -----------------------------------------------------------
 extern "C" {
 
@@ -777,7 +931,10 @@ ECL_EXPORT void FrameAdvance(uint64_t packed)
 	// Power: pressed, a console starts again from power-on
 	for (int i = 0; i < g_count; i++)
 		if (pressed(g_link ? kLinkPower + i : (int)kPower, g_p[i].powerWasHeld))
+		{
 			g_gb[i].reset(stall_samples(g_p[i].loadFlags));
+			trace_install(i);
+		}
 	set_controls();
 
 	if (g_link)
@@ -970,6 +1127,81 @@ ECL_EXPORT const uint8_t *GetSaveDataFileBuffer(int32_t i)
 		return nullptr;
 	g_gb[p].saveSavedata((char *)g_saveBuf);
 	return g_saveBuf;
+}
+
+// The trace sink, for the engine's Trace Logger (kit.trace): enabling
+// installs the callbacks (and so switches libgambatte to its traced path);
+// the engine drains the buffer once a frame and clears it.
+ECL_EXPORT void TraceSetEnabled(int32_t on)
+{
+	g_traceEnabled = on ? 1 : 0;
+	if (!on)
+		trace_clear_buffer();
+	trace_install_all();
+}
+ECL_EXPORT int32_t TraceGetLineCount(void) { return g_traceLines; }
+ECL_EXPORT int32_t TraceGetUsedBytes(void) { return g_traceUsed; }
+ECL_EXPORT const char *TraceGetBuffer(void) { return g_trace; }
+ECL_EXPORT void TraceClear(void) { trace_clear_buffer(); }
+ECL_EXPORT int32_t TraceGetOverflow(void) { return g_traceOverflow; }
+ECL_EXPORT const char *TraceGetHeader(void) { return "Game Boy: PC, opcode | AF, BC, DE, HL, SP, LY"; }
+
+// The registers, from libgambatte's getRegs (PC, SP, A, B, C, D, E, F, H, L):
+// the eight 8-bit ones first, then SP and PC, P1..P4 in turn on a link machine.
+enum { kRegsEach = 10 };
+static const char *const kRegNames[kRegsEach] = { "A", "F", "B", "C", "D", "E", "H", "L", "SP", "PC" };
+static char g_regNames[kMaxGb * kRegsEach][24];
+
+ECL_EXPORT int32_t GetRegisterCount(void) { return g_count * kRegsEach; }
+ECL_EXPORT const char *GetRegisterName(int32_t i)
+{
+	if (i < 0 || i >= g_count * kRegsEach)
+		return "";
+	if (!g_link)
+		return kRegNames[i];
+	snprintf(g_regNames[i], sizeof g_regNames[i], "P%d %s", i / kRegsEach + 1, kRegNames[i % kRegsEach]);
+	return g_regNames[i];
+}
+ECL_EXPORT int32_t GetRegisterBits(int32_t i)
+{
+	if (i < 0 || i >= g_count * kRegsEach)
+		return 0;
+	return i % kRegsEach >= 8 ? 16 : 8;
+}
+ECL_EXPORT int64_t GetRegisterValue(int32_t i)
+{
+	if (i < 0 || i >= g_count * kRegsEach)
+		return 0;
+	int r[10];
+	g_gb[i / kRegsEach].getRegs(r);
+	switch (i % kRegsEach)
+	{
+	case 8: return r[1];    // SP
+	case 9: return r[0];    // PC
+	default: return r[i % kRegsEach + 2];
+	}
+}
+// The engine and miniBox's kit.registers both call this as a void function
+// and decide from its presence whether writing is supported at all; an
+// out-of-range index (which the engine does not send) writes nothing.
+ECL_EXPORT void SetRegisterValue(int32_t i, int64_t value)
+{
+	if (i < 0 || i >= g_count * kRegsEach)
+		return;
+	int r[10];
+	gambatte::GB &gb = g_gb[i / kRegsEach];
+	gb.getRegs(r);
+	switch (i % kRegsEach)
+	{
+	case 8: r[1] = value; break;
+	case 9: r[0] = value; break;
+	default: r[i % kRegsEach + 2] = value; break;
+	}
+	gb.setRegs(r);
+}
+ECL_EXPORT int64_t GetExecutedCycles(void)
+{
+	return g_count ? (int64_t)g_gb[0].timeNow() * 2 : 0;
 }
 
 } // extern "C"
