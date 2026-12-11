@@ -387,23 +387,9 @@ check "trace:available" "the trace exports answer (header '$(grep '^trace-header
 
 nat trln t --frames 70 --trace-from 51 --trace-frames 10 --trace-out "$work/trln.txt"
 box trlnb t --frames 70 --trace-from 51 --trace-frames 10 --trace-out "$work/trln-box.txt"
-trln_ok="$(python3 - "$progs/testprog.gb" "$work/trln.txt" <<'PY'
-import re, sys
-rom = open(sys.argv[1], "rb").read()
-pat = re.compile(r"^PC:([0-9A-F]{4})  OP:([0-9A-F]{2}(?: [0-9A-F]{2}){0,2})\tAF:([0-9A-F]{4}) BC:([0-9A-F]{4}) DE:([0-9A-F]{4}) HL:([0-9A-F]{4}) SP:([0-9A-F]{4}) LY:([0-9A-F]{2})$")
-bad = n = 0
-for line in open(sys.argv[2]):
-    m = pat.match(line.rstrip("\n")); n += 1
-    if not m:
-        bad += 1; continue
-    pc = int(m.group(1), 16)
-    ops = [int(x, 16) for x in m.group(2).split()]
-    if pc < 0x8000 and ops != list(rom[pc:pc + len(ops)]): bad += 1
-print("ok" if bad == 0 and n >= 10000 else "bad=%d lines=%d" % (bad, n))
-PY
-)"
-check "trace:lines" "10 traced frames: $(wc -l < "$work/trln.txt") lines, every one 'PC:.... OP:..' with its operand bytes, a tab, then 'AF:.... BC:.... DE:.... HL:.... SP:.... LY:..', and the OP bytes are the ROM's own at that PC ($trln_ok); the sandbox trace is the native one word for word" \
-	sh -c "cmp -s '$work/trln.txt' '$work/trln-box.txt' && [ '$trln_ok' = ok ]"
+trln_ok="$(python3 "$root/tests/check-trace.py" "$work/trln.txt" "$progs/testprog.gb")"
+check "trace:lines" "10 traced frames: $(wc -l < "$work/trln.txt") lines, every one 'PC:.... OP:..' with its operand bytes and the decoded instruction beside them, a tab, then 'AF:.... BC:.... DE:.... HL:.... SP:.... LY:..'; tests/check-trace.py (its own decoder) finds the OP bytes are the ROM's own at that PC and every mnemonic its decoding of them ($trln_ok); the sandbox trace is the native one word for word" \
+	sh -c "cmp -s '$work/trln.txt' '$work/trln-box.txt' && [ '$trln_ok' = ok ] && [ \"\$(wc -l < '$work/trln.txt')\" -ge 10000 ]"
 
 nat detr0 t --frames 600 --report 10 --press 0:100:20 --dump-registers --dump-domain WRAM "$work/detr0.wram"
 nat detr1 t --frames 600 --report 10 --press 0:100:20 --dump-registers --dump-domain WRAM "$work/detr1.wram" --trace-out "$work/detr.txt" --trace-from 50 --trace-frames 11
@@ -426,24 +412,8 @@ check "trace:load" "a state saved at frame 30 and loaded into a new sandbox: tra
 
 nat trlk l2 --frames 40 --trace-from 11 --trace-frames 5 --trace-out "$work/trlk.txt"
 box trlkb l2 --frames 40 --trace-from 11 --trace-frames 5 --trace-out "$work/trlk-box.txt"
-trlk_ok="$(python3 - "$progs/master.gb" "$progs/slave.gb" "$work/trlk.txt" <<'PY'
-import re, sys
-roms = {1: open(sys.argv[1], "rb").read(), 2: open(sys.argv[2], "rb").read()}
-pat = re.compile(r"^P([1-4]) PC:([0-9A-F]{4})  OP:([0-9A-F]{2}(?: [0-9A-F]{2}){0,2})\tAF:([0-9A-F]{4}) BC:([0-9A-F]{4}) DE:([0-9A-F]{4}) HL:([0-9A-F]{4}) SP:([0-9A-F]{4}) LY:([0-9A-F]{2})$")
-bad = counts = n = 0
-counts = {1: 0, 2: 0}
-for line in open(sys.argv[3]):
-    m = pat.match(line.rstrip("\n")); n += 1
-    if not m:
-        bad += 1; continue
-    p = int(m.group(1)); counts[p] = counts.get(p, 0) + 1
-    pc = int(m.group(2), 16)
-    ops = [int(x, 16) for x in m.group(3).split()]
-    if pc < 0x8000 and ops != list(roms[p][pc:pc + len(ops)]): bad += 1
-print("ok" if bad == 0 and counts.get(1, 0) >= 1000 and counts.get(2, 0) >= 1000 else "bad=%d counts=%s" % (bad, counts))
-PY
-)"
-check "trace:link" "two linked Game Boys traced 5 frames: $(grep -c '^P1 ' "$work/trlk.txt") lines prefixed P1 and $(grep -c '^P2 ' "$work/trlk.txt") P2, each line's OP bytes its own ROM's at that PC ($trlk_ok); the sandbox trace is the same" \
+trlk_ok="$(python3 "$root/tests/check-trace.py" "$work/trlk.txt" "$progs/master.gb" "$progs/slave.gb")"
+check "trace:link" "two linked Game Boys traced 5 frames: $(grep -c '^P1 ' "$work/trlk.txt") lines prefixed P1 and $(grep -c '^P2 ' "$work/trlk.txt") P2, each line's OP bytes its own ROM's at that PC and its mnemonic that ROM's decoding ($trlk_ok); the sandbox trace is the same" \
 	sh -c "cmp -s '$work/trlk.txt' '$work/trlk-box.txt' && [ '$trlk_ok' = ok ]"
 
 nat rgr t --frames 60 --dump-registers

@@ -659,7 +659,8 @@ static void link_frame(void)
 // once a frame (TraceGetBuffer), as the Trace Logger window drinks it:
 // consecutive NUL-terminated strings, one per instruction, with no newline
 // of their own - the drain splits on the NUL, and a tab in a line splits
-// it into the window's two columns. When the PC is prefetched result[1] is
+// it into the window's two columns. Beside the hex bytes stands the
+// decoded instruction (trace_mnemonic). When the PC is prefetched result[1] is
 // already past the fetch, so the printed PC is result[1]-1 in that case,
 // the address of the instruction about to run. Buffer and counters are
 // invisible, so no savestate carries them: a load is followed by the
@@ -709,6 +710,191 @@ static char *trace_puts(char *out, const char *s)
 	return out;
 }
 
+// The mnemonic beside the hex: pure decoding of the opcode and its
+// operand bytes (which the OP column already showed), from the
+// opcode's bit patterns - no memory reads, no emulator state. JR
+// shows the absolute target; ADD SP,r8 and LD HL,SP+r8 the signed
+// offset; the opcodes with no instruction read as DB $xx.
+static const char *const kSm83Reg[8] = { "B", "C", "D", "E", "H", "L", "(HL)", "A" };
+static const char *const kSm83Pair[4] = { "BC", "DE", "HL", "SP" };
+static const char *const kSm83Pair2[4] = { "BC", "DE", "HL", "AF" };
+static const char *const kSm83Cond[4] = { "NZ", "Z", "NC", "C" };
+static const char *const kSm83Alu[8] = { "ADD", "ADC", "SUB", "SBC", "AND", "XOR", "OR", "CP" };
+static const char *const kSm83Rot[8] = { "RLC", "RRC", "RL", "RR", "SLA", "SRA", "SWAP", "SRL" };
+
+static char *trace_d8(char *o, unsigned v) { *o++ = '$'; return trace_hex(o, v, 2); }
+static char *trace_d16(char *o, unsigned lo, unsigned hi) { *o++ = '$'; return trace_hex(o, lo | hi << 8, 4); }
+
+static char *trace_dec(char *o, unsigned v)
+{
+	char tmp[4];
+	int n = 0;
+	do { tmp[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+	while (n)
+		*o++ = tmp[--n];
+	return o;
+}
+
+static char *trace_signed(char *o, unsigned byte)
+{
+	const int v = byte < 128 ? (int)byte : (int)byte - 256;
+	*o++ = v < 0 ? '-' : '+';
+	return trace_dec(o, v < 0 ? (unsigned)-v : (unsigned)v);
+}
+
+static char *trace_mnemonic(char *o, unsigned pc, unsigned op, unsigned first, unsigned second)
+{
+	if (op == 0xCB)
+	{
+		const unsigned b = first, r = b & 7, bit = (b >> 3) & 7;
+		if (b >> 6 == 0)
+		{
+			o = trace_puts(o, kSm83Rot[bit]);
+			*o++ = ' ';
+			return trace_puts(o, kSm83Reg[r]);
+		}
+		o = trace_puts(o, b >> 6 == 1 ? "BIT " : b >> 6 == 2 ? "RES " : "SET ");
+		*o++ = (char)('0' + bit);
+		*o++ = ',';
+		return trace_puts(o, kSm83Reg[r]);
+	}
+	switch (op)
+	{
+	case 0x00: return trace_puts(o, "NOP");
+	case 0x10: return trace_puts(o, "STOP");
+	case 0x76: return trace_puts(o, "HALT");
+	case 0x07: return trace_puts(o, "RLCA");
+	case 0x0F: return trace_puts(o, "RRCA");
+	case 0x17: return trace_puts(o, "RLA");
+	case 0x1F: return trace_puts(o, "RRA");
+	case 0x27: return trace_puts(o, "DAA");
+	case 0x2F: return trace_puts(o, "CPL");
+	case 0x37: return trace_puts(o, "SCF");
+	case 0x3F: return trace_puts(o, "CCF");
+	case 0x02: return trace_puts(o, "LD (BC),A");
+	case 0x12: return trace_puts(o, "LD (DE),A");
+	case 0x22: return trace_puts(o, "LD (HL+),A");
+	case 0x32: return trace_puts(o, "LD (HL-),A");
+	case 0x0A: return trace_puts(o, "LD A,(BC)");
+	case 0x1A: return trace_puts(o, "LD A,(DE)");
+	case 0x2A: return trace_puts(o, "LD A,(HL+)");
+	case 0x3A: return trace_puts(o, "LD A,(HL-)");
+	case 0x08: o = trace_puts(o, "LD ("); o = trace_d16(o, first, second); return trace_puts(o, "),SP");
+	case 0x18:
+	{
+		const int rel = first < 128 ? (int)first : (int)first - 256;
+		o = trace_puts(o, "JR ");
+		*o++ = '$';
+		return trace_hex(o, (pc + 2 + rel) & 0xFFFF, 4);
+	}
+	case 0xC3: o = trace_puts(o, "JP "); return trace_d16(o, first, second);
+	case 0xE9: return trace_puts(o, "JP HL");
+	case 0xCD: o = trace_puts(o, "CALL "); return trace_d16(o, first, second);
+	case 0xC9: return trace_puts(o, "RET");
+	case 0xD9: return trace_puts(o, "RETI");
+	case 0xE0: o = trace_puts(o, "LDH ("); o = trace_d8(o, first); return trace_puts(o, "),A");
+	case 0xF0: o = trace_puts(o, "LDH A,("); o = trace_d8(o, first); return trace_puts(o, ")");
+	case 0xE2: return trace_puts(o, "LDH (C),A");
+	case 0xF2: return trace_puts(o, "LDH A,(C)");
+	case 0xEA: o = trace_puts(o, "LD ("); o = trace_d16(o, first, second); return trace_puts(o, "),A");
+	case 0xFA: o = trace_puts(o, "LD A,("); o = trace_d16(o, first, second); return trace_puts(o, ")");
+	case 0xE8: o = trace_puts(o, "ADD SP,"); return trace_signed(o, first);
+	case 0xF8: o = trace_puts(o, "LD HL,SP"); return trace_signed(o, first);
+	case 0xF9: return trace_puts(o, "LD SP,HL");
+	case 0xF3: return trace_puts(o, "DI");
+	case 0xFB: return trace_puts(o, "EI");
+	default: break;
+	}
+	if ((op & 0xC0) == 0x40)
+	{
+		o = trace_puts(o, "LD ");
+		o = trace_puts(o, kSm83Reg[(op >> 3) & 7]);
+		*o++ = ',';
+		return trace_puts(o, kSm83Reg[op & 7]);
+	}
+	if ((op & 0xC0) == 0x80)
+	{
+		const unsigned a = (op >> 3) & 7;
+		o = trace_puts(o, kSm83Alu[a]);
+		*o++ = ' ';
+		if (a != 7) // CP leaves A implicit
+		{
+			*o++ = 'A';
+			*o++ = ',';
+		}
+		return trace_puts(o, kSm83Reg[op & 7]);
+	}
+	if ((op & 0xC7) == 0x06)
+	{
+		o = trace_puts(o, "LD ");
+		o = trace_puts(o, kSm83Reg[(op >> 3) & 7]);
+		*o++ = ',';
+		return trace_d8(o, first);
+	}
+	if ((op & 0xC7) == 0x04 || (op & 0xC7) == 0x05)
+	{
+		o = trace_puts(o, (op & 0xC7) == 0x04 ? "INC " : "DEC ");
+		return trace_puts(o, kSm83Reg[(op >> 3) & 7]);
+	}
+	if ((op & 0xCF) == 0x01 || (op & 0xCF) == 0x03 || (op & 0xCF) == 0x0B || (op & 0xCF) == 0x09)
+	{
+		if ((op & 0xCF) == 0x01)
+		{
+			o = trace_puts(o, "LD ");
+			o = trace_puts(o, kSm83Pair[(op >> 4) & 3]);
+			*o++ = ',';
+			return trace_d16(o, first, second);
+		}
+		o = trace_puts(o, (op & 0xCF) == 0x09 ? "ADD HL," : (op & 0xCF) == 0x03 ? "INC " : "DEC ");
+		return trace_puts(o, kSm83Pair[(op >> 4) & 3]);
+	}
+	if ((op & 0xE7) == 0x20)
+	{
+		const int rel = first < 128 ? (int)first : (int)first - 256;
+		o = trace_puts(o, "JR ");
+		o = trace_puts(o, kSm83Cond[(op >> 3) & 3]);
+		*o++ = ',';
+		*o++ = '$';
+		return trace_hex(o, (pc + 2 + rel) & 0xFFFF, 4);
+	}
+	if ((op & 0xE7) == 0xC0)
+	{
+		o = trace_puts(o, "RET ");
+		return trace_puts(o, kSm83Cond[(op >> 3) & 3]);
+	}
+	if ((op & 0xCF) == 0xC1 || (op & 0xCF) == 0xC5)
+	{
+		o = trace_puts(o, (op & 0xCF) == 0xC1 ? "POP " : "PUSH ");
+		return trace_puts(o, kSm83Pair2[(op >> 4) & 3]);
+	}
+	if ((op & 0xE7) == 0xC2 || (op & 0xE7) == 0xC4)
+	{
+		o = trace_puts(o, (op & 0xE7) == 0xC2 ? "JP " : "CALL ");
+		o = trace_puts(o, kSm83Cond[(op >> 3) & 3]);
+		*o++ = ',';
+		return trace_d16(o, first, second);
+	}
+	if ((op & 0xC7) == 0xC7)
+	{
+		o = trace_puts(o, "RST ");
+		return trace_d8(o, op & 0x38);
+	}
+	if ((op & 0xC7) == 0xC6)
+	{
+		const unsigned a = (op >> 3) & 7;
+		o = trace_puts(o, kSm83Alu[a]);
+		*o++ = ' ';
+		if (a != 7)
+		{
+			*o++ = 'A';
+			*o++ = ',';
+		}
+		return trace_d8(o, first);
+	}
+	o = trace_puts(o, "DB ");
+	return trace_d8(o, op);
+}
+
 static void trace_line(int player, const unsigned *r)
 {
 	const unsigned op = r[12];
@@ -726,8 +912,9 @@ static void trace_line(int player, const unsigned *r)
 	// result[1] is pc before the opcode fetch; when prefetched_ is set the
 	// opcode was already fetched (pc is one past it), hence the -1 there
 	const unsigned pc = (r[1] - (r[11] ? 1 : 0)) & 0xFFFF;
-	// the longest line: "P4 PC:FFFF  OP:FF FF FF" then the register state
-	char line[80];
+	// the longest line: "P4 PC:FFFF  OP:FF FF FF  LD ($FFFF),SP" then the
+	// register state
+	char line[128];
 	char *o = line;
 	if (g_link)
 	{
@@ -749,6 +936,8 @@ static void trace_line(int player, const unsigned *r)
 		*o++ = ' ';
 		o = trace_hex(o, second, 2);
 	}
+	o = trace_puts(o, "  ");
+	o = trace_mnemonic(o, pc, opcode, first, second);
 	o = trace_puts(o, "\tAF:");
 	o = trace_hex(o, r[3], 2);
 	o = trace_hex(o, r[8], 2);
