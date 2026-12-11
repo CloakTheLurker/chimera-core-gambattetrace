@@ -527,7 +527,7 @@ whose callback gets the $FF00-relative offset, so a read watch on
 an IO register misses those reads. GetMemoryCallbackPc is not
 exported: the callbacks carry no instruction address to offer.
 M6b (values for watched reads and writes, needing a numbered patch
-to gambatte-core) remains the owner's decision.
+to gambatte-core) followed the same day; see below.
 
 The runners gained --memcb-scopes, --memwatch, --memwatch-remove
 and --memwatch-fill (tests/run-frontend.sh's harness options are
@@ -545,3 +545,37 @@ by one (execute at 0150 then reports 0 hits and at 0152 one).
 Gate: 71 checks, 70 passed, 0 failed, 1 skipped. The frontend's
 own breakpoint windows were not driven; the engine path to them
 (slot 4, the exports above) is what the sandbox legs exercise.
+
+## 2026-12-11: values and replacement at watched memory (M6b)
+
+The owner asked for M6b next, accepting the patch it needs.
+patches/0001-memory-callback-value widens libgambatte's
+MemoryCallback to carry the access's byte value and a replacement
+slot (null for an instruction): reads report the byte read and may
+be answered with another, writes report the byte about to be
+written, before it lands, and may be replaced too.
+GetMemoryCallbackReplaceable now offers bits 1 and 2. The patch
+touches gambatte.h and memory.h only: read() computes its value
+first and fires after (so the value exists to report; the read's
+own side effects have happened by then, where M6a fired before
+them), write() and ff_write() fire before the byte lands where
+they fired after it before, ff_read() fires with its value in
+hand. The series is judged whole by apply-patches.sh, and the
+tree was reverted and re-applied through it to prove the patch
+is the whole change.
+
+Three legs: watch:value (C002 writes run 0 to 119 over 120 frames;
+C001 reads go 0 to 1 once A is held), watch:replace-write (every
+C002 write answered 0: the frame count never lands, hits still
+report the bytes tried, last=1 because each increment reads back
+the replaced 0), watch:replace-read (every C000 read answered 0
+while A is held: the cartridge copy at A000 stays 0 against the
+control's 1, while padSeen - kept through a register - still sees
+A). Native and sandbox agree in all three, replacement crossing
+slot 4 as guest memory writes from the host dispatch. No new
+break was needed for the value path, which the replace legs would
+fail at once if the replacement stopped reaching the machine
+(their WRAM and CartRAM dumps are the machine's own records).
+Gate: 74 checks, 73 passed, 0 failed, 1 skipped. No
+GetMemoryCallbackPc still: the callbacks carry no instruction
+address. Publishing (M7) remains the owner's.

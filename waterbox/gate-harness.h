@@ -48,6 +48,9 @@
  *          --memwatch-fill KIND:SCOPE:COUNT[:BASE]
  *                              try to add COUNT watches from BASE (the
  *                              table-full refusal, printed per attempt)
+ *          --memreplace KIND:SCOPE:ADDR:VALUE
+ *                              when a hit matches, answer with VALUE
+ *                              as the access's replacement byte
  *                              Hits are counted and printed at the end.
  * SPDX-License-Identifier: MIT
  */
@@ -148,6 +151,8 @@ struct gate_opts
 	int listMemcbScopes;
 	int memActs;
 	struct { int kind, scope; uint64_t addr; long frame; int add; } memAct[80];
+	int memReplaces;
+	struct { int kind, scope; uint64_t addr, value; } memReplace[16];
 };
 
 static uint64_t gate_fnv(uint64_t h, const void *p, size_t n)
@@ -355,6 +360,18 @@ static int gate_parse_opts(int argc, char **argv, int first, struct gate_opts *o
 				a->add = 1;
 			}
 		}
+		else if (!strcmp(argv[i], "--memreplace") && i + 1 < argc && o->memReplaces < 16)
+		{
+			struct { int kind, scope; uint64_t addr, value; } *r = &o->memReplace[o->memReplaces];
+			long value = 0;
+			if (!gate_memcb_parse_spec(argv[++i], &r->kind, &r->scope, &r->addr, &value))
+			{
+				fprintf(stderr, "--memreplace wants KIND:SCOPE:ADDR:VALUE\n");
+				return 0;
+			}
+			r->value = (uint64_t)value; /* the spec's last field */
+			o->memReplaces++;
+		}
 		else if (!strcmp(argv[i], "--rerecord") || !strcmp(argv[i], "--session") || !strcmp(argv[i], "--rewind")) ; /* run-wbx's */
 		else
 		{
@@ -462,15 +479,16 @@ static long gate_trace_drain(const struct gate_core *c, FILE *traceFile, int *ov
  * callback slot 4, as the engine does), and it counts hits per watch
  * the run registered, so native and sandbox print the same lines. */
 #define GATE_MEMCB_MAXW 80
-struct gate_memcb_watch { int kind, scope, active; uint64_t addr, firstValue; long hits; int hasValue; };
+struct gate_memcb_watch { int kind, scope, active; uint64_t addr, firstValue, lastValue; long hits; int hasValue; };
 static struct gate_memcb_watch gate_memcb_watches[GATE_MEMCB_MAXW];
 static int gate_memcb_nwatches;
 static long gate_memcb_total;
+static struct { int kind, scope; uint64_t addr, value; } gate_memcb_replaces[16];
+static int gate_memcb_nreplaces;
 
 static uintptr_t gate_memcb_dispatch(uintptr_t kind, uintptr_t scope, uintptr_t address, uintptr_t value, uintptr_t size, uintptr_t replacement)
 {
 	(void)size;
-	(void)replacement;
 	gate_memcb_total++;
 	for (int i = 0; i < gate_memcb_nwatches; i++)
 	{
@@ -480,8 +498,22 @@ static uintptr_t gate_memcb_dispatch(uintptr_t kind, uintptr_t scope, uintptr_t 
 		{
 			w->hits++;
 			if (!w->hasValue) { w->firstValue = value; w->hasValue = 1; }
+			w->lastValue = value;
 		}
 	}
+	/* a replacement rule: answer with its value in the caller's slot
+	 * (a guest pointer in the sandbox, as the engine writes it there) */
+	if (replacement)
+		for (int i = 0; i < gate_memcb_nreplaces; i++)
+		{
+			const struct { int kind, scope; uint64_t addr, value; } *r = &gate_memcb_replaces[i];
+			if (r->kind == (int)kind && r->scope == (int)scope &&
+			    (r->addr == UINT64_MAX || r->addr == address))
+			{
+				*(uint64_t *)(uintptr_t)replacement = r->value;
+				return 1;
+			}
+		}
 	return 0;
 }
 
@@ -592,7 +624,7 @@ static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 	 * engine does before Init), list the scopes when asked, then run
 	 * the frame-0 watch actions in their given order */
 	int memcbInstalled = 0;
-	if (o->listMemcbScopes || o->memActs)
+	if (o->listMemcbScopes || o->memActs || o->memReplaces)
 	{
 		if (!c->memcb_scopes || !c->memcb_set_callback || !c->memcb_add || !c->memcb_remove)
 		{
@@ -617,6 +649,13 @@ static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 		c->memcb_set_callback(c->memcb_dispatch_addr ? c->memcb_dispatch_addr()
 		                                            : (uint64_t)(uintptr_t)&gate_memcb_dispatch);
 		memcbInstalled = 1;
+		gate_memcb_nreplaces = o->memReplaces;
+		memcpy(gate_memcb_replaces, o->memReplace, sizeof gate_memcb_replaces);
+		for (int i = 0; i < o->memReplaces; i++)
+			printf("memcb-replace kind=%d scope=%d addr=%llx value=%llu\n",
+			       o->memReplace[i].kind, o->memReplace[i].scope,
+			       (unsigned long long)o->memReplace[i].addr,
+			       (unsigned long long)o->memReplace[i].value);
 		gate_memcb_apply(c, o, 0);
 	}
 	FILE *avFrames = NULL, *avAudio = NULL;
@@ -748,9 +787,10 @@ static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 		for (int i = 0; i < gate_memcb_nwatches; i++)
 		{
 			const struct gate_memcb_watch *w = &gate_memcb_watches[i];
-			printf("memcb-watch kind=%d scope=%d addr=%llx hits=%ld value=%llu\n",
+			printf("memcb-watch kind=%d scope=%d addr=%llx hits=%ld value=%llu last=%llu\n",
 			       w->kind, w->scope, (unsigned long long)w->addr, w->hits,
-			       (unsigned long long)(w->hasValue ? w->firstValue : 0));
+			       (unsigned long long)(w->hasValue ? w->firstValue : 0),
+			       (unsigned long long)w->lastValue);
 		}
 		fflush(stdout);
 	}
