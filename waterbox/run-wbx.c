@@ -197,6 +197,8 @@ static int32_t core_memcb_add(int32_t kind, int32_t scope, uint64_t address) { r
 static void core_memcb_remove(int32_t kind, int32_t scope, uint64_t address) { g_MemRemove(kind, scope, address); }
 static int32_t core_memcb_replaceable(void) { return g_MemReplaceable(); }
 static uint64_t core_memcb_addr(void) { return g_memcbAddr; }
+static ptrfn g_MemPc;
+static const uint64_t *core_memcb_pc(void) { return (const uint64_t *)(uintptr_t)g_MemPc(); }
 
 static void core_pre_frame(void)
 {
@@ -350,6 +352,7 @@ static void resolve_exports(void)
 	g_MemAdd = (memaddfn)opt_proc(g_host, "AddMemoryWatch");
 	g_MemRemove = (memremfn)opt_proc(g_host, "RemoveMemoryWatch");
 	g_MemReplaceable = (i32fn)opt_proc(g_host, "GetMemoryCallbackReplaceable");
+	g_MemPc = (ptrfn)opt_proc(g_host, "GetMemoryCallbackPc");
 }
 
 int main(int argc, char **argv)
@@ -432,6 +435,7 @@ int main(int argc, char **argv)
 		.memcb_remove = g_MemRemove ? core_memcb_remove : NULL,
 		.memcb_replaceable = g_MemReplaceable ? core_memcb_replaceable : NULL,
 		.memcb_dispatch_addr = core_memcb_addr,
+		.memcb_pc = g_MemPc ? core_memcb_pc : NULL,
 	};
 
 	/* Init runs before Seal - the loaded machine is the sealed baseline */

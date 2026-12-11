@@ -524,8 +524,10 @@ frontend adds its breakpoints again (the session half stops at
 exactly the swap frame's count). One wrinkle, said in the code:
 LDH A,(a8) and LDH A,(C) read through libgambatte's fast IO path,
 whose callback gets the $FF00-relative offset, so a read watch on
-an IO register misses those reads. GetMemoryCallbackPc is not
-exported: the callbacks carry no instruction address to offer.
+an IO register misses those reads. GetMemoryCallbackPc came later
+the same day (below, with M6b's patch): the CPU snaps each
+instruction's address into Memory before fetching it, and the
+callbacks carry it, so a hit can say which instruction made it.
 M6b (values for watched reads and writes, needing a numbered patch
 to gambatte-core) followed the same day; see below.
 
@@ -576,6 +578,17 @@ slot 4 as guest memory writes from the host dispatch. No new
 break was needed for the value path, which the replace legs would
 fail at once if the replacement stopped reaching the machine
 (their WRAM and CartRAM dumps are the machine's own records).
-Gate: 74 checks, 73 passed, 0 failed, 1 skipped. No
-GetMemoryCallbackPc still: the callbacks carry no instruction
+Gate: 74 checks, 73 passed, 0 failed, 1 skipped.
+
+GetMemoryCallbackPc followed over the same patch series (still
+0001, now four files): the CPU stores each instruction's address
+into Memory before fetching it (the prefetched case less one),
+the widened callback carries it, and the adapter sets it into
+invisible memory before calling slot 4, whose address the engine
+reads inside the callback. watch:pc proves it: the execute hit
+at 0150 reports 0150, the last C002 write reports INC (HL) at
+01E5, the last C000 read reports LD A,($C000) at 0231, native
+and sandbox. Broken on purpose: the reported PC shifted by one
+(0151, 0232, 01E6). Accesses with no instruction of their own
+(interrupt stack pushes) read as the previous instruction's
 address. Publishing (M7) remains the owner's.

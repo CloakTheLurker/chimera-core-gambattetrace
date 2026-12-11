@@ -83,6 +83,7 @@ extern void SetMemoryCallback(uint64_t fn);
 extern int32_t AddMemoryWatch(int32_t kind, int32_t scope, uint64_t address);
 extern void RemoveMemoryWatch(int32_t kind, int32_t scope, uint64_t address);
 extern int32_t GetMemoryCallbackReplaceable(void);
+extern const uint64_t *GetMemoryCallbackPc(void);
 static uint64_t native_memcb_addr(void) { return (uint64_t)(uintptr_t)&gate_memcb_dispatch; }
 
 int main(int argc, char **argv)
@@ -152,6 +153,7 @@ int main(int argc, char **argv)
 		.memcb_remove = RemoveMemoryWatch,
 		.memcb_replaceable = GetMemoryCallbackReplaceable,
 		.memcb_dispatch_addr = native_memcb_addr,
+		.memcb_pc = GetMemoryCallbackPc,
 	};
 	return gate_run(&c, &o);
 }

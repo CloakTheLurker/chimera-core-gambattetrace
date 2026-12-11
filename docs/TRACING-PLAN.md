@@ -2,8 +2,9 @@
 
 Status: M1 (registers and cycles), M2 (the trace), the M3 gate legs, the
 M4 documents, M5 (mnemonics), M6a (address-hit breakpoints and
-watchpoints) and M6b (values and replacement, as
-patches/0001-memory-callback-value) are done on the local branch
+watchpoints), M6b (values and replacement, as
+patches/0001-memory-callback-value) and GetMemoryCallbackPc are done
+on the local branch
 `feature/cpu-trace`, with the harness options they need. The M4 frontend
 window leg runs under CSX (1.8.1+: its Lua trace library opens the Trace
 Logger and logs to a file) and is a SKIP under the Qt window, whose Lua
