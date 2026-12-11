@@ -101,11 +101,16 @@ git; the tests say SKIP without them.
 
 The second script runs the package in Chimera's window, run headless
 (no display is needed); it needs Chimera built with its window
-(`tools/ci-chimera.sh`).
-It also runs two linked Game Boys in the window, and asks Chimera's own
-helper (`chimera-run --suggest`) what the core suggests for a link
-project. Its game test needs a `.gbc` game in `tests/games-local/` and
-`cgb_boot.bin` in `tests/roms-local/`.
+(`tools/ci-chimera.sh`), or CSX's `Chimera.exe` under mono (with an
+Xvfb when no display answers), and drives whichever the checkout
+has. It also runs two linked Game Boys in the window, asks Chimera's
+own helper (`chimera-run --suggest`) what the core suggests for a
+link project (the Qt window only; CSX's chimera-run --suggest takes
+a single game file, so there the leg skips), and traces 60 frames
+through the window's Trace Logger where the frontend's Lua can
+(CSX 1.8.1+; the Qt window's Lua has no trace library, so there
+that leg skips). Its game test needs a `.gbc` game in
+`tests/games-local/` and `cgb_boot.bin` in `tests/roms-local/`.
 
 Chimera's own checks of a package:
 

@@ -448,22 +448,26 @@ against that build read 47 passed, 5 failed, 9 skipped).
   above, native and sandbox.
 - The package installed into the CSX checkout's Cores folder from the
   same core.wbx, and the gate's engine legs passed in the headless
-  runner (the Linux build, under WSL). No Windows run of the trace
-  was made.
-- Chimera's window was not driven. This machine has no Qt window build
-  of Chimera (the checkout here is the CSX fork, which has no Qt UI
-  source), and the CSX window's MCP server starts by hand (Tools > MCP
-  Server), so neither could be scripted for a leg here.
+  runner (the Linux build, under WSL).
+- Chimera's window, first not driven at all (no Qt window build on
+  this machine, and the CSX window had no scriptable Trace Logger),
+  then driven under CSX once CSX 1.8.1 made its Trace Logger
+  scriptable from Lua (its trace library: open, start, logtofile,
+  stop): tests/run-frontend.sh now runs against either frontend.
+  Under CSX the trace leg passes for real (394,572 lines over 60
+  frames, word for word the harness runner's trace), and the keys
+  and suggestion legs skip with their reasons (CSX's Lua has no
+  controls dump; its chimera-run --suggest takes a single game file,
+  not a project). The Qt window was still not run here.
 
 ### Not done
 
-- **The window leg.** tests/run-frontend.sh reports window:trace SKIP,
-  with the reason said: a core's own windows cannot be opened from a
-  headless run or from Lua (verified in upstream's source: the Lua
-  tool list excludes a core's tools, issue 610, and openCoreWindow is
-  called from QML only). If Chimera grows a scriptable way to open a
-  core window, the leg can run it; until then the trace is proven at
-  the core exports the windows read, and by the engine legs.
+- **The window leg under Qt.** tests/run-frontend.sh reports
+  window:trace SKIP there, with the reason said: the Qt window's Lua
+  has no trace library and its tool list excludes a core's own
+  windows (issue 610; openCoreWindow is called from QML only). The
+  leg runs where the frontend scripted it (CSX, above) and skips
+  where it did not.
 - M5 (mnemonics in the left column) and M6 (breakpoints and
   watchpoints) are optional and not done.
 - No game was run with tracing on. The traces measured are the test
