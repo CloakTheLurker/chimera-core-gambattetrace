@@ -677,8 +677,14 @@ if [ -n "$chimera_root" ] && [ -x "$runner" ] && [ -f "$package" ]; then
 		--check-turbo-states 100,200,300 > "$work/turbo.log" 2>&1 || rc=$?
 	"$runner" --project "$work/sproj/sgb.chimeraProject" "$package" --files "$work/sproj" \
 		--check-turbo-states 100,200,300 >> "$work/turbo.log" 2>&1 || rc=$?
-	check "engine:turbo-states" "states stored at frames 100, 200 and 300 of the test program, on the Game Boy and on the Super Game Boy, run without drawing are the ones stored drawing them: $(grep -c ': the same' "$work/turbo.log") of 6 the same$(sed -n 's/^turbo-states   0x[0-9a-f]*, [^:]*: //p' "$work/turbo.log" | sort -u | paste -sd ';' | sed 's/^./; differs in &/')" \
-		[ "$rc" -eq 0 ]
+	if grep -q "unexpected argument: --check-turbo-states" "$work/turbo.log"; then
+		# this runner predates upstream's check (CSX's engine as synced
+		# here has no --check-turbo-states); the leg runs where chimera-run has it
+		report "engine:turbo-states" SKIP "this chimera-run has no --check-turbo-states; the check runs on upstream's runner in CI"
+	else
+		check "engine:turbo-states" "states stored at frames 100, 200 and 300 of the test program, on the Game Boy and on the Super Game Boy, run without drawing are the ones stored drawing them: $(grep -c ': the same' "$work/turbo.log") of 6 the same$(sed -n 's/^turbo-states   0x[0-9a-f]*, [^:]*: //p' "$work/turbo.log" | sort -u | paste -sd ';' | sed 's/^./; differs in &/')" \
+			[ "$rc" -eq 0 ]
+	fi
 else
 	report "engine:project" SKIP "needs CHIMERA_ROOT with build/dll/chimera-run and build/Cores/gambatte.chimeraCore"
 	report "engine:input-polls" SKIP "needs CHIMERA_ROOT with build/dll/chimera-run and build/Cores/gambatte.chimeraCore"

@@ -636,3 +636,8 @@ its own repository, and every core's test script runs Chimera's check for it
   of the state, which is how that buffer was found, and is the same with
   it out.
 - **Not proved**: no game with presses, no linked game.
+- **Merged here 2026-12-11** (b6bec8d into feature/cpu-trace): the
+  only conflict was this log, both sides having appended entries.
+  The gate's engine:turbo-states leg skips under CSX's chimera-run,
+  which has no --check-turbo-states yet (CSX's engine predates
+  upstream's check); the leg runs for real on upstream's runner.
