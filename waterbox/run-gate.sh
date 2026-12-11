@@ -662,9 +662,27 @@ if [ -n "$chimera_root" ] && [ -x "$runner" ] && [ -f "$package" ]; then
 	lags=$(sed -n 's/^lagFrames=//p' "$work/polls.meta" 2> /dev/null)
 	check "engine:input-polls" "the program's reads of the buttons reach Chimera as they happen: ${polls:-none} in 300 frames, ${lags:-?} of them lag frames; the memory is the run's without counting" \
 		sh -c "[ '${polls:-none}' != none ] && [ '${polls:-0}' -ge $(( 300 - ${lags:-300} )) ] && [ '${lags:-300}' -lt 300 ] && cmp -s '$work/polls.wram' '$work/engine.wram'"
+	# Chimera's turbo states check: a state stored after frames run without
+	# drawing, as a Turbo seek runs them, is the one stored after them drawn.
+	# On the Game Boy, and on the Super Game Boy, which draws its border only
+	# on a frame drawn (a project of 300 frames with nothing pressed).
+	mkdir -p "$work/sproj"
+	cp "$progs/testprog.gb" "$work/sproj/"
+	sgb='{"model":"SGB2","bootRom":"off"}'
+	"$runner" --new-project "$work/sproj/none.chimeraProject" "$package" "$work/sproj/testprog.gb" --settings "$sgb" > "$work/sproj.log" 2>&1
+	"$runner" --project "$work/sproj/none.chimeraProject" "$package" --files "$work/sproj" --frames 300 --record "$work/sproj/idle.txt" >> "$work/sproj.log" 2>&1
+	"$runner" --new-project "$work/sproj/sgb.chimeraProject" "$package" "$work/sproj/testprog.gb" "$work/sproj/idle.txt" --settings "$sgb" >> "$work/sproj.log" 2>&1
+	rc=0
+	"$runner" --project "$work/proj/test.chimeraProject" "$package" --files "$work/proj" \
+		--check-turbo-states 100,200,300 > "$work/turbo.log" 2>&1 || rc=$?
+	"$runner" --project "$work/sproj/sgb.chimeraProject" "$package" --files "$work/sproj" \
+		--check-turbo-states 100,200,300 >> "$work/turbo.log" 2>&1 || rc=$?
+	check "engine:turbo-states" "states stored at frames 100, 200 and 300 of the test program, on the Game Boy and on the Super Game Boy, run without drawing are the ones stored drawing them: $(grep -c ': the same' "$work/turbo.log") of 6 the same$(sed -n 's/^turbo-states   0x[0-9a-f]*, [^:]*: //p' "$work/turbo.log" | sort -u | paste -sd ';' | sed 's/^./; differs in &/')" \
+		[ "$rc" -eq 0 ]
 else
 	report "engine:project" SKIP "needs CHIMERA_ROOT with build/dll/chimera-run and build/Cores/gambatte.chimeraCore"
 	report "engine:input-polls" SKIP "needs CHIMERA_ROOT with build/dll/chimera-run and build/Cores/gambatte.chimeraCore"
+	report "engine:turbo-states" SKIP "needs CHIMERA_ROOT with build/dll/chimera-run and build/Cores/gambatte.chimeraCore"
 fi
 if [ -n "$chimera_root" ] && [ -x "$runner" ] && [ -f "$package" ]; then
 	mkdir -p "$work/lproj"

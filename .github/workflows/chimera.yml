@@ -138,7 +138,7 @@ jobs:
                    prog:state-rewind consoles:sandbox refused:no-game refused:not-a-game refused:no-boot-rom \
                    link:exchange link:unplugged link:three link:four link:controls link:models link:sound \
                    link:lag link:save-data link:sandbox link:state-rewind link:suggest refused:link \
-                   upstream:hwtests upstream:hwtests-sandbox engine:project engine:link; do
+                   upstream:hwtests upstream:hwtests-sandbox engine:project engine:link engine:turbo-states; do
             grep -q "^$t  *PASS " gate.out || { echo "$t did not pass"; exit 1; }
           done
 

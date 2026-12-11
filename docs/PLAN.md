@@ -375,8 +375,10 @@ local folder; on CI the test is skipped.
 The owner asked for the tracer planned in TRACING-PLAN.md, in stages: M1
 registers and cycles, M2 the trace, M3 the gate legs, M4 the documents and
 the frontend leg. It is on the local branch feature/cpu-trace (M1 and M2 in
-255265b, M3 in cdd0e82), not published: creating a fork, pushing it and
-offering it upstream are the owner's (the plan's M0 and M7).
+255265b, M3 in cdd0e82); creating a fork, pushing it and offering
+it upstream were the owner's (the plan's M0 and M7) - the fork was
+created and pushed on 2026-12-11, after the entries below were
+written.
 
 ### What was added
 
@@ -592,3 +594,45 @@ and sandbox. Broken on purpose: the reported PC shifted by one
 (0151, 0232, 01E6). Accesses with no instruction of their own
 (interrupt stack pushes) read as the previous instruction's
 address. Publishing (M7) remains the owner's.
+
+## 2026-12-11: the picture and the drawing switch are in no state
+
+Chimera's Turbo seek runs frames without drawing them
+(`SetRenderingEnabled(0)`) and stores states on the way. The picture the core
+hands to Chimera (`g_picture`) and the drawing switch (`g_render`) were in
+ordinary memory, so a state stored after a frame run without drawing held the
+last picture drawn before the seek and the switch off, and a state stored
+after the same frame drawn held that frame's picture and the switch on. The
+machine was the same, but the two states were not the same bytes, and
+TAStudio's state history check reported them as bad. Each core fixes this in
+its own repository, and every core's test script runs Chimera's check for it
+(user-decided, 2026-12-10).
+
+- **The fix**: `g_picture` and `g_render` are `ECL_INVISIBLE`, so no state
+  holds them. Both are output only: each picture drawn is copied whole from
+  a Game Boy's own buffer (or, on the Super Game Boy, made whole by
+  libgambatte from it), which libgambatte draws into on every frame and
+  which stays in the state.
+- **The Super Game Boy's sound buffer** (`g_sgbAudio`) is in no state
+  either. libgambatte copies its whole 2,048-sample stack buffer into it:
+  the frame's samples, then whatever the stack held, and on a frame drawn
+  the stack held the border's picture. Only the frame's samples are read,
+  in the same frame, so the buffer is scratch, not machine.
+- **The test**: `engine:turbo-states` runs `chimera-run --check-turbo-states
+  100,200,300` on the test program, once on the Game Boy (its project with
+  presses) and once on the Super Game Boy (a project of 300 frames with
+  nothing pressed), and CI asks for it by name.
+- **Measured** (jaffanator01, Chimera 009340d4): before, frames 100, 200 and
+  300 differed in `g_render` (1 byte) and `g_picture` (98,304 bytes; 188,416
+  on two linked Game Boys); after, all three are the same, in 0.6 s for 4
+  runs of 300 frames (2.4 s linked). A state at frame 300 went from 655,498
+  to 651,402 bytes (one Game Boy) and stayed 917,642 (two linked). Broken on
+  purpose, the test fails: with `g_picture` back in the state, naming
+  `g_picture`; with `g_sgbAudio` back, naming `g_sgbAudio` (3 of 6 frames,
+  the Super Game Boy's).
+- **Games**, from a local folder, 600 frames with nothing pressed: Prince of
+  Persia (Game Boy Color) the same at frames 200, 400 and 600; NHL 2000 on
+  the Super Game Boy 2 differed in `g_sgbAudio` with only the picture out
+  of the state, which is how that buffer was found, and is the same with
+  it out.
+- **Not proved**: no game with presses, no linked game.

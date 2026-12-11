@@ -110,9 +110,16 @@ static bool g_connWasHeld, g_shiftWasHeld, g_spaceWasHeld;
 // 256 by 224 border; the link machines put their screens side by side. A
 // Game Boy draws into its own buffer as it goes, and a finished picture is
 // copied into g_picture, which is what Chimera reads.
+//
+// g_picture and the drawing switch are in no state (ECL_INVISIBLE). A frame
+// run without drawing, as a Turbo seek runs it, leaves g_picture as it was,
+// so a state stored after one held the last picture drawn and was not the
+// same bytes as one stored after the same frames drawn (Chimera's
+// --check-turbo-states). Nothing reads g_picture back: each picture drawn
+// is copied whole from a Game Boy's own buffer, which stays in the state.
 enum { kPictureMax = kMaxGb * kGbWidth * kSgbHeight };
-static uint32_t g_picture[kPictureMax];
-static bool g_render = true;
+ECL_INVISIBLE static uint32_t g_picture[kPictureMax];
+ECL_INVISIBLE static bool g_render = true;
 
 static int picture_width(void) { return g_sgb ? kSgbWidth : g_count * kGbWidth; }
 static int picture_height(void) { return g_sgb ? kSgbHeight : kGbHeight; }
@@ -143,7 +150,14 @@ static void show(int i)
 // into the audible range.
 enum { kDecimation = 64, kCicShift = 18 }; // 64^3 = 2^18
 enum { kMaxOut = kMaxIn / kDecimation + 2 };
-static short g_sgbAudio[2048 * 2];
+// The Super Game Boy's samples of one frame, read only in the frame that
+// wrote them, so in no state (ECL_INVISIBLE). libgambatte copies its whole
+// 2,048-sample stack buffer here, the samples made and then whatever the
+// stack held after them, and the stack holds what the last call left: on a
+// frame drawn, the border's picture. A state stored after frames run without
+// drawing, as a Turbo seek runs them, was not the same bytes as one stored
+// after them drawn (Chimera's --check-turbo-states, on a Super Game Boy game).
+ECL_INVISIBLE static short g_sgbAudio[2048 * 2];
 static short g_mbcAudio[kMaxIn * 2];
 static int32_t g_mixL[kMaxIn], g_mixR[kMaxIn];
 static int16_t g_audio[kMaxOut * 2];
