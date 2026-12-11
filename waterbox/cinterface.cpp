@@ -1028,6 +1028,7 @@ static void trace_install_all(void)
 // reports its bus address.
 enum { kWatchKinds = 3, kWatchMax = 64 };
 ECL_INVISIBLE static uint64_t g_memCallback;
+ECL_INVISIBLE static uint64_t g_memPc;
 ECL_INVISIBLE static uint16_t g_watchAddr[kWatchKinds][kMaxGb][kWatchMax];
 ECL_INVISIBLE static uint8_t g_watchCount[kWatchKinds][kMaxGb];
 ECL_INVISIBLE static bool g_watchAny[kWatchKinds][kMaxGb];
@@ -1043,7 +1044,7 @@ static int memcb_scope_count()
 
 typedef uintptr_t (*MemCall)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 
-static void memcb_hit(int player, int kind, unsigned address, unsigned value, unsigned *replacement)
+static void memcb_hit(int player, int kind, unsigned address, unsigned value, unsigned *replacement, unsigned instrPc)
 {
 	if (!g_memCallback)
 		return;
@@ -1059,6 +1060,7 @@ static void memcb_hit(int player, int kind, unsigned address, unsigned value, un
 		if (!found)
 			return;
 	}
+	g_memPc = instrPc;
 	uint64_t rv = value;
 	const uintptr_t ret = ((MemCall)g_memCallback)(kind, player, address, value, 1,
 	                                               replacement ? (uintptr_t)&rv : 0);
@@ -1066,12 +1068,12 @@ static void memcb_hit(int player, int kind, unsigned address, unsigned value, un
 		*replacement = (unsigned)rv;
 }
 
-template<int P, int K> static void memcb_hook(int32_t address, int64_t, unsigned value, unsigned *replacement)
+template<int P, int K> static void memcb_hook(int32_t address, int64_t, unsigned value, unsigned *replacement, unsigned instrPc)
 {
-	memcb_hit(P, K, (unsigned)address, value, replacement);
+	memcb_hit(P, K, (unsigned)address, value, replacement, instrPc);
 }
 
-static void (*const kMemCbs[kMaxGb][kWatchKinds])(int32_t, int64_t, unsigned, unsigned *) = {
+static void (*const kMemCbs[kMaxGb][kWatchKinds])(int32_t, int64_t, unsigned, unsigned *, unsigned) = {
 	{ memcb_hook<0, 0>, memcb_hook<0, 1>, memcb_hook<0, 2> },
 	{ memcb_hook<1, 0>, memcb_hook<1, 1>, memcb_hook<1, 2> },
 	{ memcb_hook<2, 0>, memcb_hook<2, 1>, memcb_hook<2, 2> },
@@ -1568,6 +1570,16 @@ ECL_EXPORT void RemoveMemoryWatch(int32_t kind, int32_t scope, uint64_t address)
 ECL_EXPORT int32_t GetMemoryCallbackReplaceable(void)
 {
 	return (1 << 1) | (1 << 2);
+}
+
+// The address of the instruction making the access being reported: the
+// value above, set before each call (for an instruction, its own). The
+// snapshot is the CPU's per-instruction PC, so an access with no
+// instruction of its own (an interrupt's stack pushes) reads as the
+// previous instruction's address.
+ECL_EXPORT const uint64_t *GetMemoryCallbackPc(void)
+{
+	return &g_memPc;
 }
 
 } // extern "C"

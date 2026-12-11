@@ -117,6 +117,7 @@ struct gate_core
 	void (*memcb_remove)(int32_t kind, int32_t scope, uint64_t address);
 	int32_t (*memcb_replaceable)(void);
 	uint64_t (*memcb_dispatch_addr)(void);
+	const uint64_t *(*memcb_pc)(void); /* the accessing instruction's address, or NULL */
 };
 
 #define GATE_MAX_PRESS 32
@@ -479,10 +480,11 @@ static long gate_trace_drain(const struct gate_core *c, FILE *traceFile, int *ov
  * callback slot 4, as the engine does), and it counts hits per watch
  * the run registered, so native and sandbox print the same lines. */
 #define GATE_MEMCB_MAXW 80
-struct gate_memcb_watch { int kind, scope, active; uint64_t addr, firstValue, lastValue; long hits; int hasValue; };
+struct gate_memcb_watch { int kind, scope, active; uint64_t addr, firstValue, lastValue, lastPc; long hits; int hasValue; };
 static struct gate_memcb_watch gate_memcb_watches[GATE_MEMCB_MAXW];
 static int gate_memcb_nwatches;
 static long gate_memcb_total;
+static const uint64_t *gate_memcb_pcPtr;
 static struct { int kind, scope; uint64_t addr, value; } gate_memcb_replaces[16];
 static int gate_memcb_nreplaces;
 
@@ -499,6 +501,8 @@ static uintptr_t gate_memcb_dispatch(uintptr_t kind, uintptr_t scope, uintptr_t 
 			w->hits++;
 			if (!w->hasValue) { w->firstValue = value; w->hasValue = 1; }
 			w->lastValue = value;
+			if (gate_memcb_pcPtr)
+				w->lastPc = *gate_memcb_pcPtr;
 		}
 	}
 	/* a replacement rule: answer with its value in the caller's slot
@@ -648,6 +652,8 @@ static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 		}
 		c->memcb_set_callback(c->memcb_dispatch_addr ? c->memcb_dispatch_addr()
 		                                            : (uint64_t)(uintptr_t)&gate_memcb_dispatch);
+		if (c->memcb_pc)
+			gate_memcb_pcPtr = c->memcb_pc();
 		memcbInstalled = 1;
 		gate_memcb_nreplaces = o->memReplaces;
 		memcpy(gate_memcb_replaces, o->memReplace, sizeof gate_memcb_replaces);
@@ -787,10 +793,11 @@ static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 		for (int i = 0; i < gate_memcb_nwatches; i++)
 		{
 			const struct gate_memcb_watch *w = &gate_memcb_watches[i];
-			printf("memcb-watch kind=%d scope=%d addr=%llx hits=%ld value=%llu last=%llu\n",
+			printf("memcb-watch kind=%d scope=%d addr=%llx hits=%ld value=%llu last=%llu lastpc=%llx\n",
 			       w->kind, w->scope, (unsigned long long)w->addr, w->hits,
 			       (unsigned long long)(w->hasValue ? w->firstValue : 0),
-			       (unsigned long long)w->lastValue);
+			       (unsigned long long)w->lastValue,
+			       (unsigned long long)w->lastPc);
 		}
 		fflush(stdout);
 	}

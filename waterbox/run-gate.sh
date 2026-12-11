@@ -510,6 +510,11 @@ box wrr-box t --frames 120 --press 7:60:200 --dump-domain CartRAM "$work/wrr-box
 check "watch:replace-read" "every C000 read answered with 0 while A is held: the program's own copy of the buttons to cartridge memory at A000 stays 0 against the control's $(python3 -c "print(open('$work/wrrc.cart','rb').read()[0])"), and its padSeen (kept through a register, never re-read) still sees A ($(r "$work/wrr.wram" padSeen)); sandbox the same" \
 	sh -c "[ \"\$(python3 -c \"print(open('$work/wrr.cart','rb').read()[0])\")\" = 0 ] && [ \"\$(python3 -c \"print(open('$work/wrrc.cart','rb').read()[0])\")\" = 1 ] && [ '$(r "$work/wrr.wram" padSeen)' = 1 ] && cmp -s '$work/wrr.cart' '$work/wrr-box.cart'"
 
+nat wpc t --frames 60 --memwatch exec:0:0x150 --memwatch read:0:0xC000 --memwatch write:0:0xC002
+box wpc-box t --frames 60 --memwatch exec:0:0x150 --memwatch read:0:0xC000 --memwatch write:0:0xC002
+check "watch:pc" "each hit says which instruction made it (GetMemoryCallbackPc): the execute hit's own address (0150), the last C002 write from INC (HL) at 01E5, the last C000 read from LD A,(\$C000) at 0231 (the pitch read, last each frame) - native and sandbox" \
+	sh -c "grep -Eq '^memcb-watch kind=0 scope=0 addr=150 hits=1 .*lastpc=150' '$work/wpc.out' && grep -Eq '^memcb-watch kind=1 scope=0 addr=c000 hits=[0-9]+ .*lastpc=231' '$work/wpc.out' && grep -Eq '^memcb-watch kind=2 scope=0 addr=c002 hits=60 .*lastpc=1e5' '$work/wpc.out' && grep -Eq '^memcb-watch kind=1 scope=0 addr=c000 hits=[0-9]+ .*lastpc=231' '$work/wpc-box.out' && grep -Eq '^memcb-watch kind=2 scope=0 addr=c002 hits=60 .*lastpc=1e5' '$work/wpc-box.out'"
+
 # ------------------------------------------------- what is refused
 mkdir -p "$work/none"
 printf '{"game":[]}' > "$work/none/slots"; printf '{}' > "$work/none/settings"
