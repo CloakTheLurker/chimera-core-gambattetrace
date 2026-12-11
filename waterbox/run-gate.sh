@@ -449,8 +449,8 @@ box wex-box t --frames 60 --memcb-scopes
 nat wex0 t --frames 60
 nat wexl l2 --frames 1 --memcb-scopes
 for n in wex wex-box wex0; do stream "$work/$n.out" > "$work/$n.stream"; done
-check "watch:exports" "the scopes answer: 'System Bus' on one console, one a Game Boy on a link machine (P1, P2 for LINK2), replaceable 0; a run with the callback handed over but no watch added prints the plain run's digests and no hit, native and sandbox" \
-	sh -c "grep -q '^memcb-scope 0 System Bus' '$work/wex.out' && grep -q '^memcb-scope 0 System Bus' '$work/wex-box.out' && grep -q '^memcb-replaceable 0' '$work/wex.out' && grep -q '^memcb hits 0' '$work/wex.out' && grep -q '^memcb-scope 0 P1 System Bus' '$work/wexl.out' && grep -q '^memcb-scope 1 P2 System Bus' '$work/wexl.out' && cmp -s '$work/wex.stream' '$work/wex0.stream' && cmp -s '$work/wex-box.stream' '$work/wex0.stream'"
+check "watch:exports" "the scopes answer: 'System Bus' on one console, one a Game Boy on a link machine (P1, P2 for LINK2), replaceable 6 (reads and writes may be answered with a replacement byte); a run with the callback handed over but no watch added prints the plain run's digests and no hit, native and sandbox" \
+	sh -c "grep -q '^memcb-scope 0 System Bus' '$work/wex.out' && grep -q '^memcb-scope 0 System Bus' '$work/wex-box.out' && grep -q '^memcb-replaceable 6' '$work/wex.out' && grep -q '^memcb hits 0' '$work/wex.out' && grep -q '^memcb-scope 0 P1 System Bus' '$work/wexl.out' && grep -q '^memcb-scope 1 P2 System Bus' '$work/wexl.out' && cmp -s '$work/wex.stream' '$work/wex0.stream' && cmp -s '$work/wex-box.stream' '$work/wex0.stream'"
 
 nat wexe t --frames 60 --dump-domain WRAM "$work/wexe.wram" --memwatch exec:0:0x150
 nat wexe0 t --frames 60 --dump-domain WRAM "$work/wexe0.wram" --memwatch exec:0:0x152
@@ -488,6 +488,27 @@ box wdet-box t --frames 300 --report 10 --press 0:100:20 --memwatch read:0:0xC00
 for n in wdet0 wdet wdet-box; do stream "$work/$n.out" > "$work/$n.stream"; done
 check "watch:determinism" "300 frames with presses, watched (read C000, write C002, execute 0150: $(grep '^memcb hits' "$work/wdet.out" | awk '{print $3}') hits) against unwatched: the same digests and WRAM, native and sandbox - the callbacks change no byte" \
 	sh -c "cmp -s '$work/wdet0.stream' '$work/wdet.stream' && cmp -s '$work/wdet0.stream' '$work/wdet-box.stream' && cmp -s '$work/wdet0.wram' '$work/wdet.wram' && grep -Eq '^memcb hits [1-9]' '$work/wdet-box.out'"
+
+# M6b: the value itself, and answering with a replacement. The patch
+# (patches/0001-memory-callback-value) widens libgambatte's callback to
+# carry the byte and a replacement slot; GetMemoryCallbackReplaceable
+# offers bits 1 and 2.
+nat wval t --frames 120 --press 7:60:200 --memwatch write:0:0xC002 --memwatch read:0:0xC001
+box wval-box t --frames 120 --press 7:60:200 --memwatch write:0:0xC002 --memwatch read:0:0xC001
+check "watch:value" "hits carry the access's byte: the C002 writes run from the zeroing write (value=0) to 119 at frame 120, and the C001 reads go from 0 to 1 once A is held (value=0 last=1), native and sandbox" \
+	sh -c "grep -Eq '^memcb-watch kind=2 scope=0 addr=c002 hits=[0-9]+ value=0 last=119' '$work/wval.out' && grep -Eq '^memcb-watch kind=1 scope=0 addr=c001 hits=[0-9]+ value=0 last=1' '$work/wval.out' && grep -Eq '^memcb-watch kind=2 scope=0 addr=c002 hits=[0-9]+ value=0 last=119' '$work/wval-box.out' && grep -Eq '^memcb-watch kind=1 scope=0 addr=c001 hits=[0-9]+ value=0 last=1' '$work/wval-box.out'"
+
+nat wrw2c t --frames 60 --dump-domain WRAM "$work/wrw2c.wram"
+nat wrw2 t --frames 60 --dump-domain WRAM "$work/wrw2.wram" --memwatch write:0:0xC002 --memreplace write:0:0xC002:0
+box wrw2-box t --frames 60 --dump-domain WRAM "$work/wrw2-box.wram" --memwatch write:0:0xC002 --memreplace write:0:0xC002:0
+check "watch:replace-write" "every C002 write answered with 0: the frame count in WRAM never lands ($(r "$work/wrw2.wram" frames) against the control's $(r "$work/wrw2c.wram" frames)), sandbox the same, while the hits still report the values the machine tried to write (value=0 last=1: each increment reads back the replaced 0 and tries to write 1)" \
+	sh -c "[ '$(r "$work/wrw2.wram" frames)' = 0 ] && [ '$(r "$work/wrw2c.wram" frames)' = 59 ] && cmp -s '$work/wrw2.wram' '$work/wrw2-box.wram' && grep -Eq '^memcb-watch kind=2 scope=0 addr=c002 hits=60 value=0 last=1' '$work/wrw2.out' && grep -Eq '^memcb-watch kind=2 scope=0 addr=c002 hits=60 value=0 last=1' '$work/wrw2-box.out'"
+
+nat wrrc t --frames 120 --press 7:60:200 --dump-domain CartRAM "$work/wrrc.cart"
+nat wrr t --frames 120 --press 7:60:200 --dump-domain WRAM "$work/wrr.wram" --dump-domain CartRAM "$work/wrr.cart" --memwatch read:0:0xC000 --memreplace read:0:0xC000:0
+box wrr-box t --frames 120 --press 7:60:200 --dump-domain CartRAM "$work/wrr-box.cart" --memwatch read:0:0xC000 --memreplace read:0:0xC000:0
+check "watch:replace-read" "every C000 read answered with 0 while A is held: the program's own copy of the buttons to cartridge memory at A000 stays 0 against the control's $(python3 -c "print(open('$work/wrrc.cart','rb').read()[0])"), and its padSeen (kept through a register, never re-read) still sees A ($(r "$work/wrr.wram" padSeen)); sandbox the same" \
+	sh -c "[ \"\$(python3 -c \"print(open('$work/wrr.cart','rb').read()[0])\")\" = 0 ] && [ \"\$(python3 -c \"print(open('$work/wrrc.cart','rb').read()[0])\")\" = 1 ] && [ '$(r "$work/wrr.wram" padSeen)' = 1 ] && cmp -s '$work/wrr.cart' '$work/wrr-box.cart'"
 
 # ------------------------------------------------- what is refused
 mkdir -p "$work/none"

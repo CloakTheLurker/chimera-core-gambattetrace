@@ -1012,11 +1012,14 @@ static void trace_install_all(void)
 // SetMemoryCallback (before Init, as it probes the scopes there too -
 // the scope count therefore comes from the Model setting until Init has
 // run, and the two agree). Kinds: 0 an instruction about to run, 1 a
-// read, 2 a write, of one Game Boy's system bus (its scope). libgambatte's
-// callbacks carry only the address, before the access, with no value:
-// hits are address hits (value 0, size 1), and GetMemoryCallbackReplaceable
-// says so by answering 0. The watch table and the callback address are
-// invisible, so a savestate carries none of them and watches survive a
+// read, 2 a write, of one Game Boy's system bus (its scope). Hits carry
+// the access's byte value with size 1 (0 for an instruction), and for
+// kinds 1 and 2 the engine's answer may replace that byte before the
+// machine reads or writes it (patches/0001 widens libgambatte's
+// callback to carry the value and the replacement slot;
+// GetMemoryCallbackReplaceable offers bits 1 and 2). The watch table
+// and the callback address are invisible, so a savestate carries none
+// of them and watches survive a
 // load in the same session, as the engine promises. One known wrinkle:
 // LDH A,(a8) and LDH A,(C) read through libgambatte's fast IO path,
 // whose callback gets the $FF00-relative offset instead of the bus
@@ -1040,7 +1043,7 @@ static int memcb_scope_count()
 
 typedef uintptr_t (*MemCall)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 
-static void memcb_hit(int player, int kind, unsigned address)
+static void memcb_hit(int player, int kind, unsigned address, unsigned value, unsigned *replacement)
 {
 	if (!g_memCallback)
 		return;
@@ -1056,15 +1059,19 @@ static void memcb_hit(int player, int kind, unsigned address)
 		if (!found)
 			return;
 	}
-	((MemCall)g_memCallback)(kind, player, address, 0, 1, 0);
+	uint64_t rv = value;
+	const uintptr_t ret = ((MemCall)g_memCallback)(kind, player, address, value, 1,
+	                                               replacement ? (uintptr_t)&rv : 0);
+	if (replacement && ret)
+		*replacement = (unsigned)rv;
 }
 
-template<int P, int K> static void memcb_hook(int32_t address, int64_t)
+template<int P, int K> static void memcb_hook(int32_t address, int64_t, unsigned value, unsigned *replacement)
 {
-	memcb_hit(P, K, (unsigned)address);
+	memcb_hit(P, K, (unsigned)address, value, replacement);
 }
 
-static void (*const kMemCbs[kMaxGb][kWatchKinds])(int32_t, int64_t) = {
+static void (*const kMemCbs[kMaxGb][kWatchKinds])(int32_t, int64_t, unsigned, unsigned *) = {
 	{ memcb_hook<0, 0>, memcb_hook<0, 1>, memcb_hook<0, 2> },
 	{ memcb_hook<1, 0>, memcb_hook<1, 1>, memcb_hook<1, 2> },
 	{ memcb_hook<2, 0>, memcb_hook<2, 1>, memcb_hook<2, 2> },
@@ -1560,7 +1567,7 @@ ECL_EXPORT void RemoveMemoryWatch(int32_t kind, int32_t scope, uint64_t address)
 
 ECL_EXPORT int32_t GetMemoryCallbackReplaceable(void)
 {
-	return 0;
+	return (1 << 1) | (1 << 2);
 }
 
 } // extern "C"
