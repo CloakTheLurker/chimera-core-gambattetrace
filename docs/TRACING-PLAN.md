@@ -1,14 +1,14 @@
 # A CPU tracer for the Gambatte core: plan
 
-Status: M1 (registers and cycles), M2 (the trace), the M3 gate legs and the
-M4 documents are done on the local branch `feature/cpu-trace`, with the
-harness options they need. The M4 frontend window leg runs under CSX
-(1.8.1+: its Lua trace library opens the Trace Logger and logs to a
-file) and is a SKIP under the Qt window, whose Lua has no trace library
-and whose tool list excludes core windows (issue 610). The optional M5
-and M6 are not done. This page says what a fork of this core would add,
-why each piece is shaped the way it is, what proves it, and what is the
-owner's to decide.
+Status: M1 (registers and cycles), M2 (the trace), the M3 gate legs, the
+M4 documents and M5 (mnemonics) are done on the local branch
+`feature/cpu-trace`, with the harness options they need. The M4 frontend
+window leg runs under CSX (1.8.1+: its Lua trace library opens the Trace
+Logger and logs to a file) and is a SKIP under the Qt window, whose Lua
+has no trace library and whose tool list excludes core windows (issue
+610). The optional M6 is not done. This page says what a fork of this
+core would add, why each piece is shaped the way it is, what proves it,
+and what is the owner's to decide.
 
 ## What is asked
 

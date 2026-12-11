@@ -468,8 +468,8 @@ against that build read 47 passed, 5 failed, 9 skipped).
   windows (issue 610; openCoreWindow is called from QML only). The
   leg runs where the frontend scripted it (CSX, above) and skips
   where it did not.
-- M5 (mnemonics in the left column) and M6 (breakpoints and
-  watchpoints) are optional and not done.
+- M6 (breakpoints and watchpoints) is optional and not done; M5
+  followed the next day.
 - No game was run with tracing on. The traces measured are the test
   program's and the link test programs'.
 
@@ -514,3 +514,28 @@ its own repository, and every core's test script runs Chimera's check for it
   of the state, which is how that buffer was found, and is the same with
   it out.
 - **Not proved**: no game with presses, no linked game.
+
+## 2026-12-11: mnemonics in the trace (M5)
+
+The owner asked for M5 next. Each trace line's left column now reads
+'PC:....  OP:.. [operands]  <instruction>' beside the hex bytes it
+decodes (trace_mnemonic in waterbox/cinterface.cpp): pure decoding of
+the opcode and operand bytes the line already carries, from the
+opcode's bit patterns, the CB page included, no memory reads and no
+emulator state. JR shows the absolute target; ADD SP,r8 and
+LD HL,SP+r8 the signed offset; the eleven opcodes with no instruction
+read as DB $xx. The hex stays, so a line can still be checked byte for
+byte against memory.
+
+tests/check-trace.py is the same decoder written again in Python;
+the gate's trace:lines and trace:link legs run it over the traces
+instead of the inline format checks they had, so the two decoders
+check each other line by line (65,832 lines single, 65,821 linked,
+all agreeing). Broken on purpose: the NZ condition name corrupted to
+XX (21,707 mismatched lines). Traced frame time with mnemonics,
+600 frames to /dev/null: 2.15 ms native against 0.72 ms untraced in
+the same run (the hex-only writer measured 3.7 ms in its own run
+earlier; the runs are not directly comparable).
+
+M6 (breakpoints and watchpoints) remains optional and not done, as
+does publishing (M7, the owner's).
