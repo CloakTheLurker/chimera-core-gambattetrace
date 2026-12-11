@@ -55,7 +55,11 @@ frame), `--watch` (bytes of the bus with each report), `--vid-out`,
 `--av-stream`, `--dump-domain` (up to 8), `--savedata-out`,
 `--list-panel`, `--trace-out` with `--trace-from` and `--trace-frames`
 (the CPU trace, drained every frame as the engine drains it),
-`--dump-registers` and `--set-register INDEX:VALUE[:FRAME]`).
+`--dump-registers`, `--set-register INDEX:VALUE[:FRAME]`, and
+`--memcb-scopes` with `--memwatch KIND:SCOPE:ADDR[:FRAME]`,
+`--memwatch-remove KIND:SCOPE:ADDR:FRAME` and
+`--memwatch-fill KIND:SCOPE:COUNT[:BASE]` (breakpoints and
+watchpoints, counted as the engine counts them)).
 `tests/bgra-to-png.py` turns a
 `--vid-out` picture into a PNG.
 

@@ -42,6 +42,9 @@ static intptr_t mem_read(uintptr_t ud, uint8_t *d, uintptr_t n)
 
 typedef int (MB_GUEST_ABI *intfn)(void);
 typedef void (MB_GUEST_ABI *voidfn)(void);
+typedef int32_t (MB_GUEST_ABI *memaddfn)(int32_t, int32_t, uint64_t);
+typedef void (MB_GUEST_ABI *memremfn)(int32_t, int32_t, uint64_t);
+typedef void (MB_GUEST_ABI *memsetfn)(uint64_t);
 typedef void (MB_GUEST_ABI *regsetfn)(int32_t, int64_t);
 typedef void (MB_GUEST_ABI *framefn)(uint64_t);
 typedef void (MB_GUEST_ABI *setfn)(int32_t, int32_t);
@@ -175,6 +178,26 @@ static int64_t core_reg_value(int32_t i) { return g_RegValue(i); }
 static void core_reg_set(int32_t i, int64_t v) { g_RegSet(i, v); }
 static int64_t core_cycles(void) { return (int64_t)g_Cycles(); }
 
+/* the memory callbacks: the guest calls slot 4 (as the engine hands it
+ * over), which lands in this host function and counts the hit */
+static ptrfn g_MemScopes;
+static memsetfn g_MemSet;
+static memaddfn g_MemAdd;
+static memremfn g_MemRemove;
+static i32fn g_MemReplaceable;
+static uint64_t g_memcbAddr;
+static uintptr_t MB_GUEST_ABI wbx_memcb_dispatch(uintptr_t kind, uintptr_t scope, uintptr_t address,
+                                                uintptr_t value, uintptr_t size, uintptr_t replacement)
+{
+	return gate_memcb_dispatch(kind, scope, address, value, size, replacement);
+}
+static const char *core_memcb_scopes(void) { return (const char *)g_MemScopes(); }
+static void core_memcb_set(uint64_t fn) { g_MemSet(fn); }
+static int32_t core_memcb_add(int32_t kind, int32_t scope, uint64_t address) { return g_MemAdd(kind, scope, address); }
+static void core_memcb_remove(int32_t kind, int32_t scope, uint64_t address) { g_MemRemove(kind, scope, address); }
+static int32_t core_memcb_replaceable(void) { return g_MemReplaceable(); }
+static uint64_t core_memcb_addr(void) { return g_memcbAddr; }
+
 static void core_pre_frame(void)
 {
 	const long frame = g_frameNo++;
@@ -269,6 +292,14 @@ static void build_host(void)
 	closedir(d);
 
 	wbx_activate_host(g_host, &r);
+
+	/* the guest-callable address of the memory callback slot (4, as
+	 * the engine uses), refreshed for every host built */
+	{
+		mb_return cr;
+		wbx_get_callback_addr(g_host, wbx_memcb_dispatch, 4, &cr);
+		g_memcbAddr = cr.error_message[0] ? 0 : cr.data;
+	}
 }
 
 static void resolve_exports(void)
@@ -314,6 +345,11 @@ static void resolve_exports(void)
 	g_RegValue = (i64fn_i)opt_proc(g_host, "GetRegisterValue");
 	g_RegSet = (regsetfn)opt_proc(g_host, "SetRegisterValue");
 	g_Cycles = (u64fn)opt_proc(g_host, "GetExecutedCycles");
+	g_MemScopes = (ptrfn)opt_proc(g_host, "GetMemoryCallbackScopes");
+	g_MemSet = (memsetfn)opt_proc(g_host, "SetMemoryCallback");
+	g_MemAdd = (memaddfn)opt_proc(g_host, "AddMemoryWatch");
+	g_MemRemove = (memremfn)opt_proc(g_host, "RemoveMemoryWatch");
+	g_MemReplaceable = (i32fn)opt_proc(g_host, "GetMemoryCallbackReplaceable");
 }
 
 int main(int argc, char **argv)
@@ -390,6 +426,12 @@ int main(int argc, char **argv)
 		.register_value = g_RegValue ? core_reg_value : NULL,
 		.register_set = g_RegSet ? core_reg_set : NULL,
 		.executed_cycles = g_Cycles ? core_cycles : NULL,
+		.memcb_scopes = g_MemScopes ? core_memcb_scopes : NULL,
+		.memcb_set_callback = g_MemSet ? core_memcb_set : NULL,
+		.memcb_add = g_MemAdd ? core_memcb_add : NULL,
+		.memcb_remove = g_MemRemove ? core_memcb_remove : NULL,
+		.memcb_replaceable = g_MemReplaceable ? core_memcb_replaceable : NULL,
+		.memcb_dispatch_addr = core_memcb_addr,
 	};
 
 	/* Init runs before Seal - the loaded machine is the sealed baseline */

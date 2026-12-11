@@ -539,3 +539,51 @@ earlier; the runs are not directly comparable).
 
 M6 (breakpoints and watchpoints) remains optional and not done, as
 does publishing (M7, the owner's).
+
+## 2026-12-11: breakpoints and watchpoints, address hits (M6a)
+
+The owner asked for M6 next, as M6a (no upstream change). The core
+exports the engine's memory callback group: GetMemoryCallbackScopes
+(one system bus a Game Boy, "System Bus" alone), SetMemoryCallback
+(the slot-4 callback address, handed over before Init as the engine
+probes there - the scope count comes from the Model setting until
+Init has run, and the two agree), AddMemoryWatch and
+RemoveMemoryWatch over an invisible table (64 addresses a kind and
+scope, plus CE_ANY_ADDRESS a kind and scope; a full table or an
+unknown kind, scope or off-bus address is refused with 0, never
+silently dropped), and GetMemoryCallbackReplaceable answering 0.
+
+Hits are address hits: libgambatte's callbacks carry only the
+address, before the access, so value is 0 and size 1, and a read
+watch does not see opcode fetches (an execute watch covers those).
+The three callbacks are installed on a Game Boy only for kinds that
+scope actually watches, and cleared when the last such watch goes,
+so a session with no watches never takes the slow callback path and
+runs bit-identical (watch:determinism). The table and callback
+address are invisible: watches survive a load in the same session
+(watch:load rerecord half) and are gone in a new machine, where the
+frontend adds its breakpoints again (the session half stops at
+exactly the swap frame's count). One wrinkle, said in the code:
+LDH A,(a8) and LDH A,(C) read through libgambatte's fast IO path,
+whose callback gets the $FF00-relative offset, so a read watch on
+an IO register misses those reads. GetMemoryCallbackPc is not
+exported: the callbacks carry no instruction address to offer.
+M6b (values for watched reads and writes, needing a numbered patch
+to gambatte-core) remains the owner's decision.
+
+The runners gained --memcb-scopes, --memwatch, --memwatch-remove
+and --memwatch-fill (tests/run-frontend.sh's harness options are
+in docs/BUILDING.md); run-wbx fetches the slot-4 address with
+wbx_get_callback_addr per host built, as the engine does, so the
+gate's legs count hits through the same crossing the frontend
+uses. Seven legs: watch:exports, watch:execute (0150 once, its
+mid-instruction neighbour never), watch:read-write (C000 read,
+C002 written exactly once a frame, value 0; read at 0150 silent
+where execute fires), watch:load, watch:full (the 65th refused,
+room made by removal), watch:any (65410 hits = traced instructions
+in 10 frames; removed at frame 6, hits stop at the 5-frame count),
+watch:determinism. Broken on purpose: matched addresses shifted
+by one (execute at 0150 then reports 0 hits and at 0152 one).
+Gate: 71 checks, 70 passed, 0 failed, 1 skipped. The frontend's
+own breakpoint windows were not driven; the engine path to them
+(slot 4, the exports above) is what the sandbox legs exercise.

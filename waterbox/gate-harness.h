@@ -39,6 +39,16 @@
  *                              the executed-cycle count after the run
  *          --set-register INDEX:VALUE[:FRAME]
  *                              write a register before FRAME (default 1)
+ *          --memcb-scopes      print the core's memory callback scopes
+ *          --memwatch KIND:SCOPE:ADDR[:FRAME]
+ *                              watch an address (KIND exec/read/write or
+ *                              0/1/2, ADDR a number or any) from FRAME
+ *          --memwatch-remove KIND:SCOPE:ADDR:FRAME
+ *                              stop watching it before FRAME
+ *          --memwatch-fill KIND:SCOPE:COUNT[:BASE]
+ *                              try to add COUNT watches from BASE (the
+ *                              table-full refusal, printed per attempt)
+ *                              Hits are counted and printed at the end.
  * SPDX-License-Identifier: MIT
  */
 #ifndef GATE_HARNESS_H
@@ -96,6 +106,14 @@ struct gate_core
 	int64_t (*register_value)(int32_t i);
 	void (*register_set)(int32_t i, int64_t value);
 	int64_t (*executed_cycles)(void);
+	/* the memory callbacks (breakpoints and watchpoints); any may be
+	 * NULL when the core has no such export */
+	const char *(*memcb_scopes)(void);
+	void (*memcb_set_callback)(uint64_t fn);
+	int32_t (*memcb_add)(int32_t kind, int32_t scope, uint64_t address);
+	void (*memcb_remove)(int32_t kind, int32_t scope, uint64_t address);
+	int32_t (*memcb_replaceable)(void);
+	uint64_t (*memcb_dispatch_addr)(void);
 };
 
 #define GATE_MAX_PRESS 32
@@ -127,6 +145,9 @@ struct gate_opts
 	int dumpRegisters;
 	int regSets;
 	struct { int index; int64_t value; long frame; } regSet[16];
+	int listMemcbScopes;
+	int memActs;
+	struct { int kind, scope; uint64_t addr; long frame; int add; } memAct[80];
 };
 
 static uint64_t gate_fnv(uint64_t h, const void *p, size_t n)
@@ -135,6 +156,58 @@ static uint64_t gate_fnv(uint64_t h, const void *p, size_t n)
 	if (!h) h = 1469598103934665603ULL;
 	for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ULL; }
 	return h;
+}
+
+/* A memory watch kind: exec/read/write or 0/1/2, then *end at the rest. */
+static int gate_memcb_parse_kind(const char *s, const char **end)
+{
+	if (!strncmp(s, "exec", 4)) { *end = s + 4; return 0; }
+	if (!strncmp(s, "read", 4)) { *end = s + 4; return 1; }
+	if (!strncmp(s, "write", 5)) { *end = s + 5; return 2; }
+	char *e;
+	long v = strtol(s, &e, 0);
+	*end = e;
+	return (int)v;
+}
+
+/* KIND:SCOPE:ADDR[:FRAME], ADDR a number or "any". */
+static int gate_memcb_parse_spec(const char *s, int *kind, int *scope, uint64_t *addr, long *frame)
+{
+	const char *p = s;
+	int k = gate_memcb_parse_kind(s, &p);
+	if (p == s || *p != ':')
+		return 0;
+	char *e;
+	long sc = strtol(p + 1, &e, 10);
+	if (e == p + 1 || *e != ':')
+		return 0;
+	p = e + 1;
+	uint64_t ad;
+	if (!strncmp(p, "any", 3) && (p[3] == ':' || p[3] == '\0'))
+	{
+		ad = UINT64_MAX;
+		p += 3;
+	}
+	else
+	{
+		ad = strtoull(p, &e, 0);
+		if (e == p)
+			return 0;
+		p = e;
+	}
+	long fr = 0;
+	if (*p == ':')
+	{
+		fr = strtol(p + 1, &e, 0);
+		p = e;
+	}
+	if (*p != '\0')
+		return 0;
+	*kind = k;
+	*scope = (int)sc;
+	*addr = ad;
+	*frame = fr;
+	return 1;
 }
 
 static int gate_parse_opts(int argc, char **argv, int first, struct gate_opts *o)
@@ -232,6 +305,55 @@ static int gate_parse_opts(int argc, char **argv, int first, struct gate_opts *o
 			o->regSet[o->regSets].value = (int64_t)val;
 			o->regSet[o->regSets].frame = frame;
 			o->regSets++;
+		}
+		else if (!strcmp(argv[i], "--memcb-scopes")) o->listMemcbScopes = 1;
+		else if (!strcmp(argv[i], "--memwatch") && i + 1 < argc && o->memActs < 80)
+		{
+			struct { int kind, scope; uint64_t addr; long frame; int add; } *a = &o->memAct[o->memActs];
+			if (!gate_memcb_parse_spec(argv[++i], &a->kind, &a->scope, &a->addr, &a->frame))
+			{
+				fprintf(stderr, "--memwatch wants KIND:SCOPE:ADDR[:FRAME]\n");
+				return 0;
+			}
+			a->add = 1;
+			o->memActs++;
+		}
+		else if (!strcmp(argv[i], "--memwatch-remove") && i + 1 < argc && o->memActs < 80)
+		{
+			struct { int kind, scope; uint64_t addr; long frame; int add; } *a = &o->memAct[o->memActs];
+			if (!gate_memcb_parse_spec(argv[++i], &a->kind, &a->scope, &a->addr, &a->frame))
+			{
+				fprintf(stderr, "--memwatch-remove wants KIND:SCOPE:ADDR:FRAME\n");
+				return 0;
+			}
+			a->add = 0;
+			o->memActs++;
+		}
+		else if (!strcmp(argv[i], "--memwatch-fill") && i + 1 < argc)
+		{
+			const char *p = argv[++i];
+			int kind = gate_memcb_parse_kind(p, &p);
+			long scope = 0, count = 0;
+			uint64_t base = 0;
+			char *e = NULL;
+			int ok = p != argv[i] && *p == ':';
+			if (ok) { scope = strtol(p + 1, &e, 10); ok = e != p + 1 && *e == ':'; }
+			if (ok) { count = strtol(e + 1, &e, 0); ok = e != NULL; }
+			if (ok && *e == ':') base = strtoull(e + 1, &e, 0);
+			if (!ok || !e || *e != '\0' || count < 0 || o->memActs + count > 80)
+			{
+				fprintf(stderr, "--memwatch-fill wants KIND:SCOPE:COUNT[:BASE]\n");
+				return 0;
+			}
+			for (long k = 0; k < count; k++)
+			{
+				struct { int kind, scope; uint64_t addr; long frame; int add; } *a = &o->memAct[o->memActs++];
+				a->kind = kind;
+				a->scope = (int)scope;
+				a->addr = base + (uint64_t)k;
+				a->frame = 0;
+				a->add = 1;
+			}
 		}
 		else if (!strcmp(argv[i], "--rerecord") || !strcmp(argv[i], "--session") || !strcmp(argv[i], "--rewind")) ; /* run-wbx's */
 		else
@@ -335,6 +457,89 @@ static long gate_trace_drain(const struct gate_core *c, FILE *traceFile, int *ov
 	return written;
 }
 
+/* The memory callbacks' other end: the runners hand this function's
+ * address to the core (native directly, the sandbox through miniBox's
+ * callback slot 4, as the engine does), and it counts hits per watch
+ * the run registered, so native and sandbox print the same lines. */
+#define GATE_MEMCB_MAXW 80
+struct gate_memcb_watch { int kind, scope, active; uint64_t addr, firstValue; long hits; int hasValue; };
+static struct gate_memcb_watch gate_memcb_watches[GATE_MEMCB_MAXW];
+static int gate_memcb_nwatches;
+static long gate_memcb_total;
+
+static uintptr_t gate_memcb_dispatch(uintptr_t kind, uintptr_t scope, uintptr_t address, uintptr_t value, uintptr_t size, uintptr_t replacement)
+{
+	(void)size;
+	(void)replacement;
+	gate_memcb_total++;
+	for (int i = 0; i < gate_memcb_nwatches; i++)
+	{
+		struct gate_memcb_watch *w = &gate_memcb_watches[i];
+		if (w->active && w->kind == (int)kind && w->scope == (int)scope &&
+		    (w->addr == UINT64_MAX || w->addr == address))
+		{
+			w->hits++;
+			if (!w->hasValue) { w->firstValue = value; w->hasValue = 1; }
+		}
+	}
+	return 0;
+}
+
+static void gate_memcb_register(int kind, int scope, uint64_t addr)
+{
+	for (int i = 0; i < gate_memcb_nwatches; i++)
+		if (gate_memcb_watches[i].kind == kind && gate_memcb_watches[i].scope == scope &&
+		    gate_memcb_watches[i].addr == addr)
+		{
+			gate_memcb_watches[i].active = 1;
+			return;
+		}
+	if (gate_memcb_nwatches < GATE_MEMCB_MAXW)
+	{
+		struct gate_memcb_watch *w = &gate_memcb_watches[gate_memcb_nwatches++];
+		memset(w, 0, sizeof *w);
+		w->kind = kind;
+		w->scope = scope;
+		w->addr = addr;
+		w->active = 1;
+	}
+}
+
+static void gate_memcb_unregister(int kind, int scope, uint64_t addr)
+{
+	for (int i = 0; i < gate_memcb_nwatches; i++)
+		if (gate_memcb_watches[i].kind == kind && gate_memcb_watches[i].scope == scope &&
+		    gate_memcb_watches[i].addr == addr)
+			gate_memcb_watches[i].active = 0;
+}
+
+/* The --memwatch actions due before this frame, in the order given. */
+static void gate_memcb_apply(const struct gate_core *c, const struct gate_opts *o, long frame)
+{
+	for (int i = 0; i < o->memActs; i++)
+	{
+		const struct { int kind, scope; uint64_t addr; long frame; int add; } *a = &o->memAct[i];
+		if (a->frame != frame)
+			continue;
+		if (a->add)
+		{
+			const int32_t r = c->memcb_add(a->kind, a->scope, a->addr);
+			printf("memcb-add %d %d %llx = %d\n", a->kind, a->scope,
+			       (unsigned long long)a->addr, (int)r);
+			if (r == 1)
+				gate_memcb_register(a->kind, a->scope, a->addr);
+		}
+		else
+		{
+			c->memcb_remove(a->kind, a->scope, a->addr);
+			printf("memcb-remove %d %d %llx\n", a->kind, a->scope,
+			       (unsigned long long)a->addr);
+			gate_memcb_unregister(a->kind, a->scope, a->addr);
+		}
+		fflush(stdout);
+	}
+}
+
 static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 {
 	if (c->init() != 1)
@@ -383,6 +588,37 @@ static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 		fprintf(stderr, "the core cannot write registers\n");
 		return 1;
 	}
+	/* the memory callbacks: hand the core the dispatch address (as the
+	 * engine does before Init), list the scopes when asked, then run
+	 * the frame-0 watch actions in their given order */
+	int memcbInstalled = 0;
+	if (o->listMemcbScopes || o->memActs)
+	{
+		if (!c->memcb_scopes || !c->memcb_set_callback || !c->memcb_add || !c->memcb_remove)
+		{
+			fprintf(stderr, "the core has no memory callback exports\n");
+			return 1;
+		}
+		if (o->listMemcbScopes)
+		{
+			const char *names = c->memcb_scopes();
+			int idx = 0;
+			if (names)
+				for (const char *p = names; *p;)
+				{
+					const char *nl = strchr(p, '\n');
+					const size_t len = nl ? (size_t)(nl - p) : strlen(p);
+					printf("memcb-scope %d %.*s\n", idx++, (int)len, p);
+					p += len + (nl ? 1 : 0);
+				}
+			if (c->memcb_replaceable)
+				printf("memcb-replaceable %d\n", c->memcb_replaceable());
+		}
+		c->memcb_set_callback(c->memcb_dispatch_addr ? c->memcb_dispatch_addr()
+		                                            : (uint64_t)(uintptr_t)&gate_memcb_dispatch);
+		memcbInstalled = 1;
+		gate_memcb_apply(c, o, 0);
+	}
 	FILE *avFrames = NULL, *avAudio = NULL;
 	if (o->avStream)
 	{
@@ -411,6 +647,8 @@ static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 				printf("set-register %d %lld at frame %ld\n", o->regSet[r].index,
 				       (long long)o->regSet[r].value, f);
 			}
+		if (memcbInstalled)
+			gate_memcb_apply(c, o, f);
 		if (o->exercise) gate_exercise(c, f, held);
 		/* the exercise moves every live axis too: a slow sweep, the same in
 		 * both flavors */
@@ -503,6 +741,18 @@ static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 		if (tracing) c->trace_set_enabled(0);
 		fclose(traceFile);
 		printf("trace lines %ld overflow %d\n", traceLines, traceOverflow);
+	}
+	if (memcbInstalled)
+	{
+		printf("memcb hits %ld\n", gate_memcb_total);
+		for (int i = 0; i < gate_memcb_nwatches; i++)
+		{
+			const struct gate_memcb_watch *w = &gate_memcb_watches[i];
+			printf("memcb-watch kind=%d scope=%d addr=%llx hits=%ld value=%llu\n",
+			       w->kind, w->scope, (unsigned long long)w->addr, w->hits,
+			       (unsigned long long)(w->hasValue ? w->firstValue : 0));
+		}
+		fflush(stdout);
 	}
 	if (o->dumpRegisters)
 	{

@@ -93,6 +93,7 @@ struct Player
 static gambatte::GB g_gb[kMaxGb];
 static Player g_p[kMaxGb];
 static void trace_install(int player);   // defined with the trace sink below
+static void memcb_install(int player);   // defined with the memory callbacks below
 static int g_count;            // Game Boys in the machine: 1, or 2 to 4 linked
 static bool g_link;            // a Game Boy Link machine
 static bool g_sgb;
@@ -501,6 +502,7 @@ static bool load_player(int i, Model model)
 
 	g_gb[i].setInputGetter(input_getter, (void *)(intptr_t)i);
 	trace_install(i);
+	memcb_install(i);
 	const gambatte::LoadRes res = g_gb[i].load(rom, (std::size_t)size, p.loadFlags);
 	free(rom);
 	if (res != gambatte::LOADRES_OK)
@@ -1005,6 +1007,83 @@ static void trace_install_all(void)
 		trace_install(i);
 }
 
+// ---- memory callbacks (breakpoints and watchpoints) -----------------------
+// The engine hands the guest address of its callback slot 4 over with
+// SetMemoryCallback (before Init, as it probes the scopes there too -
+// the scope count therefore comes from the Model setting until Init has
+// run, and the two agree). Kinds: 0 an instruction about to run, 1 a
+// read, 2 a write, of one Game Boy's system bus (its scope). libgambatte's
+// callbacks carry only the address, before the access, with no value:
+// hits are address hits (value 0, size 1), and GetMemoryCallbackReplaceable
+// says so by answering 0. The watch table and the callback address are
+// invisible, so a savestate carries none of them and watches survive a
+// load in the same session, as the engine promises. One known wrinkle:
+// LDH A,(a8) and LDH A,(C) read through libgambatte's fast IO path,
+// whose callback gets the $FF00-relative offset instead of the bus
+// address, so a read watch on an IO register misses those reads (and a
+// watch on the offset in ROM would see them); every other access
+// reports its bus address.
+enum { kWatchKinds = 3, kWatchMax = 64 };
+ECL_INVISIBLE static uint64_t g_memCallback;
+ECL_INVISIBLE static uint16_t g_watchAddr[kWatchKinds][kMaxGb][kWatchMax];
+ECL_INVISIBLE static uint8_t g_watchCount[kWatchKinds][kMaxGb];
+ECL_INVISIBLE static bool g_watchAny[kWatchKinds][kMaxGb];
+
+static int memcb_scope_count()
+{
+	if (g_count > 0)
+		return g_count;
+	char v[16] = "";
+	setting_str("model", v, sizeof v);
+	return !strcmp(v, "LINK2") ? 2 : !strcmp(v, "LINK3") ? 3 : !strcmp(v, "LINK4") ? 4 : 1;
+}
+
+typedef uintptr_t (*MemCall)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+
+static void memcb_hit(int player, int kind, unsigned address)
+{
+	if (!g_memCallback)
+		return;
+	if (!g_watchAny[kind][player])
+	{
+		bool found = false;
+		for (int i = 0; i < g_watchCount[kind][player]; i++)
+			if (g_watchAddr[kind][player][i] == address)
+			{
+				found = true;
+				break;
+			}
+		if (!found)
+			return;
+	}
+	((MemCall)g_memCallback)(kind, player, address, 0, 1, 0);
+}
+
+template<int P, int K> static void memcb_hook(int32_t address, int64_t)
+{
+	memcb_hit(P, K, (unsigned)address);
+}
+
+static void (*const kMemCbs[kMaxGb][kWatchKinds])(int32_t, int64_t) = {
+	{ memcb_hook<0, 0>, memcb_hook<0, 1>, memcb_hook<0, 2> },
+	{ memcb_hook<1, 0>, memcb_hook<1, 1>, memcb_hook<1, 2> },
+	{ memcb_hook<2, 0>, memcb_hook<2, 1>, memcb_hook<2, 2> },
+	{ memcb_hook<3, 0>, memcb_hook<3, 1>, memcb_hook<3, 2> },
+};
+
+static void memcb_install(int player)
+{
+	g_gb[player].setExecCallback(g_watchAny[0][player] || g_watchCount[0][player] ? kMemCbs[player][0] : nullptr);
+	g_gb[player].setReadCallback(g_watchAny[1][player] || g_watchCount[1][player] ? kMemCbs[player][1] : nullptr);
+	g_gb[player].setWriteCallback(g_watchAny[2][player] || g_watchCount[2][player] ? kMemCbs[player][2] : nullptr);
+}
+
+static void memcb_install_all()
+{
+	for (int i = 0; i < kMaxGb; i++)
+		memcb_install(i);
+}
+
 // ---- Chimera's calls -----------------------------------------------------------
 extern "C" {
 
@@ -1137,6 +1216,7 @@ ECL_EXPORT void FrameAdvance(uint64_t packed)
 		{
 			g_gb[i].reset(stall_samples(g_p[i].loadFlags));
 			trace_install(i);
+			memcb_install(i);
 		}
 	set_controls();
 
@@ -1405,6 +1485,82 @@ ECL_EXPORT void SetRegisterValue(int32_t i, int64_t value)
 ECL_EXPORT int64_t GetExecutedCycles(void)
 {
 	return g_count ? (int64_t)g_gb[0].timeNow() * 2 : 0;
+}
+
+// The memory callbacks: the scopes the engine can watch (one system bus
+// a Game Boy, the main one first), the slot-4 callback address it hands
+// over, and the watch table itself. AddMemoryWatch answers 1 when it
+// took the watch, 0 when it cannot (a kind or scope it lacks, an address
+// outside the bus, or the table full); watches are taken between frames.
+static char g_scopeNames[128];
+
+ECL_EXPORT const char *GetMemoryCallbackScopes(void)
+{
+	const int n = memcb_scope_count();
+	g_scopeNames[0] = '\0';
+	for (int i = 0; i < n; i++)
+	{
+		char one[24];
+		snprintf(one, sizeof one, "%s", n == 1 ? "System Bus" : "");
+		if (n > 1)
+			snprintf(one, sizeof one, "P%d System Bus", i + 1);
+		snprintf(g_scopeNames + strlen(g_scopeNames), sizeof g_scopeNames - strlen(g_scopeNames),
+			"%s%s", i ? "\n" : "", one);
+	}
+	return g_scopeNames;
+}
+
+ECL_EXPORT void SetMemoryCallback(uint64_t fn)
+{
+	g_memCallback = fn;
+}
+
+ECL_EXPORT int32_t AddMemoryWatch(int32_t kind, int32_t scope, uint64_t address)
+{
+	if (kind < 0 || kind >= kWatchKinds || scope < 0 || scope >= memcb_scope_count())
+		return 0;
+	if (address == UINT64_MAX)
+	{
+		g_watchAny[kind][scope] = true;
+		memcb_install_all();
+		return 1;
+	}
+	if (address > 0xFFFF)
+		return 0;
+	uint8_t &count = g_watchCount[kind][scope];
+	for (int i = 0; i < count; i++)
+		if (g_watchAddr[kind][scope][i] == address)
+			return 1;
+	if (count >= kWatchMax)
+		return 0;
+	g_watchAddr[kind][scope][count++] = (uint16_t)address;
+	memcb_install_all();
+	return 1;
+}
+
+ECL_EXPORT void RemoveMemoryWatch(int32_t kind, int32_t scope, uint64_t address)
+{
+	if (kind < 0 || kind >= kWatchKinds || scope < 0 || scope >= memcb_scope_count())
+		return;
+	if (address == UINT64_MAX)
+	{
+		g_watchAny[kind][scope] = false;
+		memcb_install_all();
+		return;
+	}
+	uint8_t &count = g_watchCount[kind][scope];
+	for (int i = 0; i < count; i++)
+		if (g_watchAddr[kind][scope][i] == address)
+		{
+			g_watchAddr[kind][scope][i] = g_watchAddr[kind][scope][--count];
+			break;
+		}
+	memcb_install_all();
+}
+
+ECL_EXPORT int32_t GetMemoryCallbackReplaceable(void)
+{
+	return 0;
 }
 
 } // extern "C"

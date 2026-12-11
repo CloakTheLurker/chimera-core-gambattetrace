@@ -438,6 +438,57 @@ cyc_n="$(grep '^registers' "$work/cyc.out" | awk '{print $4}')"
 check "registers:cycles" "600 frames advance the executed-cycle count to $cyc_n (600 x 70,224 = 42134400; the first frame is cut short where the machine starts)" \
 	sh -c "[ '$cyc_n' -gt 42064176 ] && [ '$cyc_n' -le 42134400 ]"
 
+# ------------------------------------------------- breakpoints and watchpoints
+# Address hits through libgambatte's callbacks (docs/TRACING-PLAN.md, M6a):
+# the value reported is 0 and the size 1, because the callbacks carry only
+# the address. The harness counts hits as the engine would, each watch in
+# its own line, in both flavors.
+whits() { grep '^memcb-watch' "$1" | sed 's/.*hits=\([0-9]*\).*/\1/'; }
+nat wex t --frames 60 --memcb-scopes
+box wex-box t --frames 60 --memcb-scopes
+nat wex0 t --frames 60
+nat wexl l2 --frames 1 --memcb-scopes
+for n in wex wex-box wex0; do stream "$work/$n.out" > "$work/$n.stream"; done
+check "watch:exports" "the scopes answer: 'System Bus' on one console, one a Game Boy on a link machine (P1, P2 for LINK2), replaceable 0; a run with the callback handed over but no watch added prints the plain run's digests and no hit, native and sandbox" \
+	sh -c "grep -q '^memcb-scope 0 System Bus' '$work/wex.out' && grep -q '^memcb-scope 0 System Bus' '$work/wex-box.out' && grep -q '^memcb-replaceable 0' '$work/wex.out' && grep -q '^memcb hits 0' '$work/wex.out' && grep -q '^memcb-scope 0 P1 System Bus' '$work/wexl.out' && grep -q '^memcb-scope 1 P2 System Bus' '$work/wexl.out' && cmp -s '$work/wex.stream' '$work/wex0.stream' && cmp -s '$work/wex-box.stream' '$work/wex0.stream'"
+
+nat wexe t --frames 60 --dump-domain WRAM "$work/wexe.wram" --memwatch exec:0:0x150
+nat wexe0 t --frames 60 --dump-domain WRAM "$work/wexe0.wram" --memwatch exec:0:0x152
+box wexe-box t --frames 60 --memwatch exec:0:0x150
+check "watch:execute" "an execute watch on 0150 (the program's start, run once): exactly one hit, kind 0, in the sandbox too, and the run's memory is the byte-away watch's (0152, mid-instruction, never fetched: no hit)" \
+	sh -c "grep -q '^memcb-watch kind=0 scope=0 addr=150 hits=1 value=0' '$work/wexe.out' && grep -q '^memcb-watch kind=0 scope=0 addr=152 hits=0' '$work/wexe0.out' && grep -q '^memcb-watch kind=0 scope=0 addr=150 hits=1 value=0' '$work/wexe-box.out' && cmp -s '$work/wexe.wram' '$work/wexe0.wram'"
+
+nat wxrw t --frames 60 --memwatch read:0:0xC000 --memwatch write:0:0xC002 --memwatch read:0:0x150 --memwatch exec:0:0x150
+check "watch:read-write" "a read watch on C000 (read every frame) and a write watch on C002 (the frame counter, written once a frame: $(whits "$work/wxrw.out" | sed -n 2p) hits in 60) both fire with value 0 as documented; a read watch on 0150 does not fire for its opcode fetch, where the execute watch on the same address does (once)" \
+	sh -c "grep -Eq '^memcb-watch kind=1 scope=0 addr=c000 hits=[1-9][0-9]* value=0' '$work/wxrw.out' && grep -Eq '^memcb-watch kind=2 scope=0 addr=c002 hits=60 value=0' '$work/wxrw.out' && grep -Eq '^memcb-watch kind=1 scope=0 addr=150 hits=0( value=0)?' '$work/wxrw.out' && grep -Eq '^memcb-watch kind=0 scope=0 addr=150 hits=1 value=0' '$work/wxrw.out'"
+
+nat wld t --frames 60 --memwatch exec:0:0x1A1
+box wld-box t --frames 60 --memwatch exec:0:0x1A1
+box wld-rr t --frames 60 --memwatch exec:0:0x1A1 --rerecord
+box wld-ss t --frames 60 --memwatch exec:0:0x1A1 --session
+nat wld30 t --frames 30 --memwatch exec:0:0x1A1
+check "watch:load" "a watch on the loop head 01A1: a state saved and loaded every frame (rerecord) and the sandbox count them all ($(whits "$work/wld.out") hits in 60 frames, native and sandbox the same); in a new sandbox half way the invisible table is gone with the old machine, and the count stops at the swap ($(whits "$work/wld-ss.out"), the 30-frame run's count)" \
+	sh -c "[ '$(whits "$work/wld-box.out")' = '$(whits "$work/wld.out")' ] && [ '$(whits "$work/wld-rr.out")' = '$(whits "$work/wld.out")' ] && [ '$(whits "$work/wld-ss.out")' = '$(whits "$work/wld30.out")' ] && [ '$(whits "$work/wld-ss.out")' -lt '$(whits "$work/wld.out")' ]"
+
+nat wfull t --frames 5 --memwatch-fill exec:0:65:0x2000 --memwatch-remove exec:0:0x2000:1 --memwatch exec:0:0x3000:2
+check "watch:full" "the table holds 64 a kind and scope: of 65 fills exactly one is refused (the 65th, printed), removing one at frame 1 makes room, and the refill at frame 2 is taken ($(grep -c 'memcb-add' "$work/wfull.out") adds)" \
+	sh -c "[ \"\$(grep -c 'memcb-add .* = 0' '$work/wfull.out')\" = 1 ] && [ \"\$(grep -c 'memcb-add .* = 1' '$work/wfull.out')\" = 65 ]"
+
+nat wany t --frames 10 --trace-out "$work/wany.txt" --memwatch exec:0:any
+nat wany5 t --frames 5 --trace-out "$work/wany5.txt"
+nat wanyr t --frames 10 --memwatch exec:0:any --memwatch-remove exec:0:any:6
+wany_hits="$(grep '^memcb hits' "$work/wany.out" | awk '{print $3}')"
+wanyr_hits="$(grep '^memcb hits' "$work/wanyr.out" | awk '{print $3}')"
+check "watch:any" "an any-address execute watch: one hit an instruction ($wany_hits hits = $(wc -l < "$work/wany.txt") traced lines in 10 frames), and removed at frame 6 it stops ($wanyr_hits = the 5-frame trace's $(wc -l < "$work/wany5.txt"))" \
+	sh -c "[ '$wany_hits' = \"\$(wc -l < '$work/wany.txt')\" ] && [ '$wanyr_hits' = \"\$(wc -l < '$work/wany5.txt')\" ]"
+
+nat wdet0 t --frames 300 --report 10 --press 0:100:20 --dump-domain WRAM "$work/wdet0.wram"
+nat wdet t --frames 300 --report 10 --press 0:100:20 --dump-domain WRAM "$work/wdet.wram" --memwatch read:0:0xC000 --memwatch write:0:0xC002 --memwatch exec:0:0x150
+box wdet-box t --frames 300 --report 10 --press 0:100:20 --memwatch read:0:0xC000 --memwatch write:0:0xC002 --memwatch exec:0:0x150
+for n in wdet0 wdet wdet-box; do stream "$work/$n.out" > "$work/$n.stream"; done
+check "watch:determinism" "300 frames with presses, watched (read C000, write C002, execute 0150: $(grep '^memcb hits' "$work/wdet.out" | awk '{print $3}') hits) against unwatched: the same digests and WRAM, native and sandbox - the callbacks change no byte" \
+	sh -c "cmp -s '$work/wdet0.stream' '$work/wdet.stream' && cmp -s '$work/wdet0.stream' '$work/wdet-box.stream' && cmp -s '$work/wdet0.wram' '$work/wdet.wram' && grep -Eq '^memcb hits [1-9]' '$work/wdet-box.out'"
+
 # ------------------------------------------------- what is refused
 mkdir -p "$work/none"
 printf '{"game":[]}' > "$work/none/slots"; printf '{}' > "$work/none/settings"
