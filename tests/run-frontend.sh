@@ -203,7 +203,11 @@ run_frontend() {
 		echo "shot="
 		echo "domain=$domain"
 	} > "$job"
-	if [ "$frontend" = csx ]; then cfg="$(csx_cfg "$tag")"; fi
+	if [ "$frontend" = csx ] && [ "$cfg" != "$work/config.$tag.ini" ]; then
+		# a copy of the caller's config for this leg alone, so the run's
+		# own writes (remembered firmware, paths) do not leak onwards
+		cp "$cfg" "$work/config.$tag.ini"; cfg="$work/config.$tag.ini"
+	fi
 	launch_window "$cfg" "$work/$tag/$tag.chimeraProject" "$here/frontend-ram.lua" "$job" "$work/$tag.log"
 	[ -f "$work/$tag.meta.txt" ] && grep -q "^status=OK" "$work/$tag.meta.txt"
 }
@@ -344,7 +348,24 @@ else
 	fwdir="$(mktemp -d)"
 	cp "$bios" "$fwdir/cgb_boot.bin"
 	make_project nobios 100 "$game" model=GBC "firmware=cgb_boot.bin=$fwdir/cgb_boot.bin"
-	if run_frontend nobios "$base_cfg" 1 ""; then
+	refusal_cfg="$base_cfg"
+	if [ "$frontend" = csx ]; then
+		# Nothing may answer for the boot ROM: CSX would otherwise find
+		# a dump in its own Firmware folder (the build's Firmware/test
+		# dumps) and open the project anyway. Point its Firmware path
+		# at an empty folder and forget every remembered choice.
+		mkdir -p "$work/no-firmware"
+		refusal_cfg="$(csx_cfg nobios)"
+		python3 -c 'import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["CoreFirmware"] = {}
+for e in d.get("PathEntries", {}).get("Paths", []):
+    if e.get("Type") == "Firmware":
+        e["Path"] = sys.argv[2]
+json.dump(d, open(p, "w"), indent=2)' "$refusal_cfg" "$work/no-firmware"
+	fi
+	if run_frontend nobios "$refusal_cfg" 1 ""; then
 		report "window:refusal" FAIL "the project opened without the boot ROM"
 	elif grep -q "cgb_boot.bin" "$work/nobios.log"; then
 		report "window:refusal" PASS "without the boot ROM the project is not opened, and the file is named: $(grep -o "[^.]*cgb_boot\.bin[^.]*" "$work/nobios.log" | head -1 | cut -c1-120)"
