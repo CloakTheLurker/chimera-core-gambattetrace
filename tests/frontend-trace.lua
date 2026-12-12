@@ -50,11 +50,16 @@ local function main()
 	end
 	meta.metaPath = job.meta
 
+	-- finish() only asks the frontend to exit; it may return and let
+	-- the script run on (the Qt window's client.exit does), so every
+	-- early finish returns from main too.
 	if emu.getcorename() ~= "Gambatte" then
 		finish("ERROR", "wrong core: " .. tostring(emu.getcorename()))
+		return
 	end
 	if trace == nil then
 		finish("SKIPTRACE", "this frontend's Lua has no trace library")
+		return
 	end
 
 	meta.open = trace.open()
@@ -65,6 +70,7 @@ local function main()
 		finish("ERROR", "the Trace Logger did not start (open=" .. tostring(meta.open) ..
 			" start=" .. tostring(meta.start) .. " logging=" .. tostring(meta.logging) ..
 			" file=" .. tostring(meta.file) .. ")")
+		return
 	end
 
 	local frames = tonumber(job.frames) or 60
