@@ -31,10 +31,10 @@ New, and not published yet.
 
 ## Photosensitive epilepsy warning
 
-Running this repository's tests flashes colours on screen: the gate
+Running this repository's tests flashes images on screen: the gate
 (`waterbox/run-gate.sh`) and the frontend script
 (`tests/run-frontend.sh`) run the test cartridge, which changes
-colours every frame, and any games in `tests/games-local/`, for
+images every frame, and any games in `tests/games-local/`, for
 thousands of frames. If you have photosensitive epilepsy, do not
 watch a test run: let it finish unattended, or skip it. Games
 themselves can flash too, as they do on the hardware.
