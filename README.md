@@ -9,7 +9,9 @@ the Game Boy emulator speedrunners use, and produces one file,
 
 ## Status
 
-New, and not published yet.
+Published: [v1.0.0 (GambatteTrace 1.0.0)](https://github.com/CloakTheLurker/chimera-core-gambattetrace/releases)
+and nightlies, each with x86_64 and aarch64 packages built and tested by
+CI. The package runs on Windows, Linux and macOS.
 
 - Four consoles: the Game Boy, the Game Boy Color, a Game Boy Advance
   running Game Boy Color games, and the Super Game Boy 2.
