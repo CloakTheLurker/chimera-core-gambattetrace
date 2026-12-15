@@ -31,13 +31,14 @@ New, and not published yet.
 
 ## Photosensitive epilepsy warning
 
-Running this repository's tests flashes images on screen: the gate
-(`waterbox/run-gate.sh`) and the frontend script
-(`tests/run-frontend.sh`) run the test cartridge, which changes
-images every frame, and any games in `tests/games-local/`, for
-thousands of frames. If you have photosensitive epilepsy, do not
-watch a test run: let it finish unattended, or skip it. Games
-themselves can flash too, as they do on the hardware.
+Game Boy games can flash, and this core shows them as the console does. If
+you have photosensitive epilepsy, take the care with them that you would
+take with the console.
+
+This repository's test program flashes as well: it changes the background's
+colour every frame. The test scripts (`waterbox/run-gate.sh` and
+`tests/run-frontend.sh`) run with no display and show nothing on screen.
+Opened in Chimera's window, the test program does flash.
 
 ## What you bring
 
