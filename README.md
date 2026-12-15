@@ -9,7 +9,8 @@ the Game Boy emulator speedrunners use, and produces one file,
 
 ## Status
 
-New, and not published yet.
+Published as nightly packages since 2026-10-15, on this repository's
+Releases page.
 
 - Four consoles: the Game Boy, the Game Boy Color, a Game Boy Advance
   running Game Boy Color games, and the Super Game Boy 2.
