@@ -29,6 +29,17 @@ New, and not published yet.
 - Not there: the Game Boy Printer, the Game Boy Camera's picture
   and the infrared port's other end.
 
+## Photosensitive epilepsy warning
+
+Game Boy games can flash, and this core shows them as the console does. If
+you have photosensitive epilepsy, take the care with them that you would
+take with the console.
+
+This repository's test program flashes as well: it changes the background's
+colour every frame. The test scripts (`waterbox/run-gate.sh` and
+`tests/run-frontend.sh`) run with no display and show nothing on screen.
+Opened in Chimera's window, the test program does flash.
+
 ## What you bring
 
 - A game: a `.gb` or `.gbc` file; for a Game Boy Link machine, one for each
