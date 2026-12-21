@@ -382,7 +382,7 @@ json.dump(d, open(p, "w"), indent=2)' "$refusal_cfg" "$work/no-firmware"
 		python3 -c 'import json, sys
 p = sys.argv[1]
 d = json.load(open(p))
-d.setdefault("CoreFirmware", {})["Gambatte/cgb_boot.bin"] = sys.argv[2]
+d.setdefault("CoreFirmware", {})["GambatteTrace/cgb_boot.bin"] = sys.argv[2]
 json.dump(d, open(p, "w"), indent=2)' "$fw_cfg" "$fwdir/cgb_boot.bin"
 	fi
 	gframes=1500

@@ -47,7 +47,7 @@ local function main()
 	end
 	meta.metaPath = job.meta
 
-	if emu.getcorename() ~= "Gambatte" then
+	if emu.getcorename() ~= "GambatteTrace" then
 		finish("ERROR", "wrong core: " .. tostring(emu.getcorename()))
 	end
 

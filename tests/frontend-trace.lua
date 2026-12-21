@@ -53,7 +53,7 @@ local function main()
 	-- finish() only asks the frontend to exit; it may return and let
 	-- the script run on (the Qt window's client.exit does), so every
 	-- early finish returns from main too.
-	if emu.getcorename() ~= "Gambatte" then
+	if emu.getcorename() ~= "GambatteTrace" then
 		finish("ERROR", "wrong core: " .. tostring(emu.getcorename()))
 		return
 	end

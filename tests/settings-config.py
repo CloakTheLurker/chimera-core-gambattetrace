@@ -14,5 +14,5 @@ import sys
 out = {}
 if len(sys.argv) > 3:
     # kept by the window as JSON text, as all its settings that hold JSON are
-    out["cores.chosenFirmware"] = json.dumps({"Gambatte": json.loads(sys.argv[3])})
+    out["cores.chosenFirmware"] = json.dumps({"GambatteTrace": json.loads(sys.argv[3])})
 json.dump(out, open(sys.argv[1], "w"), indent=2)
