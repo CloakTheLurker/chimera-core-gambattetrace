@@ -70,7 +70,7 @@ with their values, counted as the engine counts them)).
 waterbox/build-package.sh -r <chimera checkout>
 ```
 
-builds the sandbox core and writes `build/Cores/gambatte.chimeraCore` in
+builds the sandbox core and writes `build/Cores/GambatteTrace.chimeraCore` in
 that checkout. `tests/make-project.py` writes a project for a game, which
 Chimera's `chimera-run --project` then plays.
 

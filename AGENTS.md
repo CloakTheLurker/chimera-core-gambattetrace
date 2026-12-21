@@ -4,7 +4,7 @@ This repository builds libgambatte, from Gambatte-Speedrun
 (https://github.com/pokemon-speedrunning/gambatte-core), as a Game Boy and
 Game Boy Color core for Chimera (https://github.com/ToolAssisted-run/chimera),
 a frontend for tool-assisted speedruns. It produces one file,
-`gambatte.chimeraCore`: libgambatte compiled to run inside Chimera's sandbox
+`GambatteTrace.chimeraCore`: libgambatte compiled to run inside Chimera's sandbox
 (miniBox), a small program around it, and the declarations Chimera reads
 (buttons, settings, machines, file types, firmware). Its machines are the
 Game Boy, the Game Boy Color, the Game Boy Advance (Game Boy Color games),

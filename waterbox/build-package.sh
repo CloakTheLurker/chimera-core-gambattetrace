@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the core's package and installs it into a Chimera checkout as
-# build/Cores/gambatte.chimeraCore.
+# build/Cores/GambatteTrace.chimeraCore.
 #
 # A package is the sandboxed core (core.wbx), what the frontend is told about
 # it (waterbox.config, file_slots.json, default_keybinds.json), and the
@@ -116,7 +116,7 @@ PYPROV
 
 cores_dir="$chimera_root/build/Cores"
 mkdir -p "$cores_dir"
-zip_path="$cores_dir/gambatte.chimeraCore"
+zip_path="$cores_dir/GambatteTrace.chimeraCore"
 rm -f "$zip_path"
 # deterministic packaging: sorted entries, fixed timestamp/permissions, pinned
 # compression - the package's SHA1 is the core's identity (movies cite it)
@@ -149,7 +149,7 @@ if first != again:
 print(f"package sha1 {first}")
 PYEOF
 
-for cache in "$chimera_root"/build/CoreCache/gambatte-*; do
+for cache in "$chimera_root"/build/CoreCache/GambatteTrace-* "$chimera_root"/build/CoreCache/gambatte-*; do
 	[ -d "$cache" ] && rm -rf "$cache" || true
 done
 echo "packaged -> $zip_path"

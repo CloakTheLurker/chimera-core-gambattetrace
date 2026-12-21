@@ -190,8 +190,8 @@ jobs:
       - name: Upload the package
         uses: actions/upload-artifact@v7
         with:
-          name: gambatte-${{ github.sha }}-${{ matrix.arch }}
-          path: chimera-checkout/build/Cores/gambatte.chimeraCore
+          name: GambatteTrace-${{ github.sha }}-${{ matrix.arch }}
+          path: chimera-checkout/build/Cores/GambatteTrace.chimeraCore
           if-no-files-found: error
 
       - name: Upload the test output on failure
@@ -215,7 +215,7 @@ jobs:
       contents: write
     uses: ToolAssisted-run/chimera/.github/workflows/publish-core.yml@main
     with:
-      core-id: gambatte
-      artifact: gambatte-${{ github.sha }}
-      package: gambatte.chimeraCore
+      core-id: GambatteTrace
+      artifact: GambatteTrace-${{ github.sha }}
+      package: GambatteTrace.chimeraCore
       arches: x86_64 aarch64

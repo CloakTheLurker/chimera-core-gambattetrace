@@ -67,7 +67,7 @@ else
 	echo "Chimera's window is not built: neither $qt_exe nor $csx_exe (with mono)" >&2
 	exit 1
 fi
-package="$chimera_root/build/Cores/gambatte.chimeraCore"
+package="$chimera_root/build/Cores/GambatteTrace.chimeraCore"
 runwbx="$root/build/meson-native/run-wbx"
 nativebin="$root/build/meson-native/run-native"
 core="$root/build/meson-guest/core.wbx"

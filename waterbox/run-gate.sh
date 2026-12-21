@@ -642,7 +642,7 @@ fi
 
 # ------------------------------------------------- Chimera's engine
 runner="$chimera_root/build/dll/chimera-run"
-package="$chimera_root/build/Cores/gambatte.chimeraCore"
+package="$chimera_root/build/Cores/GambatteTrace.chimeraCore"
 if [ -n "$chimera_root" ] && [ -x "$runner" ] && [ -f "$package" ]; then
 	mkdir -p "$work/proj"
 	cp "$progs/testprog.gb" "$work/proj/"
@@ -686,9 +686,9 @@ if [ -n "$chimera_root" ] && [ -x "$runner" ] && [ -f "$package" ]; then
 			[ "$rc" -eq 0 ]
 	fi
 else
-	report "engine:project" SKIP "needs CHIMERA_ROOT with build/dll/chimera-run and build/Cores/gambatte.chimeraCore"
-	report "engine:input-polls" SKIP "needs CHIMERA_ROOT with build/dll/chimera-run and build/Cores/gambatte.chimeraCore"
-	report "engine:turbo-states" SKIP "needs CHIMERA_ROOT with build/dll/chimera-run and build/Cores/gambatte.chimeraCore"
+	report "engine:project" SKIP "needs CHIMERA_ROOT with build/dll/chimera-run and build/Cores/GambatteTrace.chimeraCore"
+	report "engine:input-polls" SKIP "needs CHIMERA_ROOT with build/dll/chimera-run and build/Cores/GambatteTrace.chimeraCore"
+	report "engine:turbo-states" SKIP "needs CHIMERA_ROOT with build/dll/chimera-run and build/Cores/GambatteTrace.chimeraCore"
 fi
 if [ -n "$chimera_root" ] && [ -x "$runner" ] && [ -f "$package" ]; then
 	mkdir -p "$work/lproj"
@@ -703,7 +703,7 @@ if [ -n "$chimera_root" ] && [ -x "$runner" ] && [ -f "$package" ]; then
 	check "engine:link" "a project of two linked Game Boys, with P2's A pressed and the cable pulled at frame 150, plays in Chimera's headless runner to the sandbox runner's memory of P2's Game Boy (it saw A: $(python3 "$root/tests/results.py" "$work/elink.p2" padSeen 2> /dev/null); its transfers stopped at $(python3 "$root/tests/results.py" "$work/elink.p2" linkCount 2> /dev/null))" \
 		sh -c "cmp -s '$work/elink.p2' '$work/elink-box.p2' && [ '$(python3 "$root/tests/results.py" "$work/elink.p2" padSeen 2> /dev/null) $(python3 "$root/tests/results.py" "$work/elink.p2" linkCount 2> /dev/null)' = '1 150' ]"
 else
-	report "engine:link" SKIP "needs CHIMERA_ROOT with build/dll/chimera-run and build/Cores/gambatte.chimeraCore"
+	report "engine:link" SKIP "needs CHIMERA_ROOT with build/dll/chimera-run and build/Cores/GambatteTrace.chimeraCore"
 fi
 
 echo
