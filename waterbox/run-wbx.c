@@ -45,6 +45,8 @@ typedef void (MB_GUEST_ABI *voidfn)(void);
 typedef int32_t (MB_GUEST_ABI *memaddfn)(int32_t, int32_t, uint64_t);
 typedef void (MB_GUEST_ABI *memremfn)(int32_t, int32_t, uint64_t);
 typedef void (MB_GUEST_ABI *memsetfn)(uint64_t);
+typedef uintptr_t (MB_GUEST_ABI *disasmfn)(int32_t, int32_t);
+typedef int32_t (MB_GUEST_ABI *disasmlenfn)(int32_t, int32_t);
 typedef void (MB_GUEST_ABI *regsetfn)(int32_t, int64_t);
 typedef void (MB_GUEST_ABI *framefn)(uint64_t);
 typedef void (MB_GUEST_ABI *setfn)(int32_t, int32_t);
@@ -199,6 +201,10 @@ static int32_t core_memcb_replaceable(void) { return g_MemReplaceable(); }
 static uint64_t core_memcb_addr(void) { return g_memcbAddr; }
 static ptrfn g_MemPc;
 static const uint64_t *core_memcb_pc(void) { return (const uint64_t *)(uintptr_t)g_MemPc(); }
+static disasmfn g_Disassemble;
+static disasmlenfn g_DisasmLen;
+static const char *core_disassemble(int32_t bus, int32_t addr) { return (const char *)(uintptr_t)g_Disassemble(bus, addr); }
+static int32_t core_disasm_length(int32_t bus, int32_t addr) { return g_DisasmLen(bus, addr); }
 
 static void core_pre_frame(void)
 {
@@ -353,6 +359,8 @@ static void resolve_exports(void)
 	g_MemRemove = (memremfn)opt_proc(g_host, "RemoveMemoryWatch");
 	g_MemReplaceable = (i32fn)opt_proc(g_host, "GetMemoryCallbackReplaceable");
 	g_MemPc = (ptrfn)opt_proc(g_host, "GetMemoryCallbackPc");
+	g_Disassemble = (disasmfn)opt_proc(g_host, "Disassemble");
+	g_DisasmLen = (disasmlenfn)opt_proc(g_host, "GetDisassemblyLength");
 }
 
 int main(int argc, char **argv)
@@ -436,6 +444,8 @@ int main(int argc, char **argv)
 		.memcb_replaceable = g_MemReplaceable ? core_memcb_replaceable : NULL,
 		.memcb_dispatch_addr = core_memcb_addr,
 		.memcb_pc = g_MemPc ? core_memcb_pc : NULL,
+		.disassemble = g_Disassemble ? core_disassemble : NULL,
+		.disassemble_length = g_DisasmLen ? core_disasm_length : NULL,
 	};
 
 	/* Init runs before Seal - the loaded machine is the sealed baseline */

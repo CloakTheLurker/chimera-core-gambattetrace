@@ -52,6 +52,9 @@
  *                              when a hit matches, answer with VALUE
  *                              as the access's replacement byte
  *                              Hits are counted and printed at the end.
+ *          --disassemble BUS:ADDR:COUNT
+ *                              print COUNT instructions disassembled
+ *                              from ADDR on bus BUS, after the run
  * SPDX-License-Identifier: MIT
  */
 #ifndef GATE_HARNESS_H
@@ -118,6 +121,9 @@ struct gate_core
 	int32_t (*memcb_replaceable)(void);
 	uint64_t (*memcb_dispatch_addr)(void);
 	const uint64_t *(*memcb_pc)(void); /* the accessing instruction's address, or NULL */
+	/* disassembly for the debugger; either may be NULL */
+	const char *(*disassemble)(int32_t bus, int32_t addr);
+	int32_t (*disassemble_length)(int32_t bus, int32_t addr);
 };
 
 #define GATE_MAX_PRESS 32
@@ -154,6 +160,8 @@ struct gate_opts
 	struct { int kind, scope; uint64_t addr; long frame; int add; } memAct[80];
 	int memReplaces;
 	struct { int kind, scope; uint64_t addr, value; } memReplace[16];
+	int disasmBus, disasmCount;
+	uint64_t disasmAddr;
 };
 
 static uint64_t gate_fnv(uint64_t h, const void *p, size_t n)
@@ -372,6 +380,24 @@ static int gate_parse_opts(int argc, char **argv, int first, struct gate_opts *o
 			}
 			r->value = (uint64_t)value; /* the spec's last field */
 			o->memReplaces++;
+		}
+		else if (!strcmp(argv[i], "--disassemble") && i + 1 < argc)
+		{
+			long bus, count;
+			uint64_t addr;
+			char *e;
+			const char *s = argv[++i];
+			bus = strtol(s, &e, 0);
+			addr = e && *e == ':' ? strtoull(e + 1, &e, 0) : 0;
+			count = e && *e == ':' ? strtol(e + 1, &e, 0) : -1;
+			if (!e || *e != '\0' || count < 0)
+			{
+				fprintf(stderr, "--disassemble wants BUS:ADDR:COUNT\n");
+				return 0;
+			}
+			o->disasmBus = (int)bus;
+			o->disasmAddr = addr;
+			o->disasmCount = (int)count;
 		}
 		else if (!strcmp(argv[i], "--rerecord") || !strcmp(argv[i], "--session") || !strcmp(argv[i], "--rewind")) ; /* run-wbx's */
 		else
@@ -798,6 +824,26 @@ static int gate_run(const struct gate_core *c, const struct gate_opts *o)
 			       (unsigned long long)(w->hasValue ? w->firstValue : 0),
 			       (unsigned long long)w->lastValue,
 			       (unsigned long long)w->lastPc);
+		}
+		fflush(stdout);
+	}
+	if (o->disasmCount > 0)
+	{
+		if (!c->disassemble || !c->disassemble_length)
+		{
+			fprintf(stderr, "the core has no disassembly exports\n");
+			return 1;
+		}
+		uint64_t at = o->disasmAddr;
+		for (int i = 0; i < o->disasmCount; i++)
+		{
+			const int32_t len = c->disassemble_length(o->disasmBus, (int32_t)at);
+			const char *text = len > 0 ? c->disassemble(o->disasmBus, (int32_t)at) : NULL;
+			printf("disasm %04llx %d %s\n", (unsigned long long)(at & 0xFFFF), (int)len,
+			       text ? text : "(none)");
+			if (len < 1)
+				break;
+			at += (uint64_t)len;
 		}
 		fflush(stdout);
 	}

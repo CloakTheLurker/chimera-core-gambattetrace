@@ -1364,6 +1364,42 @@ ECL_EXPORT void PokeBus(int32_t bus, int32_t addr, int32_t value)
 		g_gb[bus].externalWrite((unsigned short)addr, (unsigned char)value);
 }
 
+// Disassembly for the debugger: the same decoding the trace prints,
+// of the bytes the bus holds at an address (peeked, so looking changes
+// nothing). The text goes into an invisible buffer rewritten by every
+// call; the length is the instruction's byte count. A bus the machine
+// does not have, or an address off the bus, answers null / -1.
+ECL_INVISIBLE static char g_disasm[64];
+
+static int disasm_op(int32_t bus, int32_t addr, unsigned *op, unsigned *first, unsigned *second, int *oplen)
+{
+	if (bus < 0 || bus >= g_count || addr < 0 || addr >= 0x10000)
+		return -1;
+	*op = g_gb[bus].externalRead((unsigned short)addr);
+	*oplen = *op == 0xCB ? 1 : kOpLen[*op];
+	*first = *oplen >= 1 ? g_gb[bus].externalRead((unsigned short)(addr + 1)) : 0;
+	*second = *oplen >= 2 ? g_gb[bus].externalRead((unsigned short)(addr + 2)) : 0;
+	return 1 + *oplen;
+}
+
+ECL_EXPORT const char *Disassemble(int32_t bus, int32_t addr)
+{
+	unsigned op, first, second;
+	int oplen;
+	if (disasm_op(bus, addr, &op, &first, &second, &oplen) < 0)
+		return nullptr;
+	char *end = trace_mnemonic(g_disasm, (unsigned)addr, op, first, second);
+	*end = '\0';
+	return g_disasm;
+}
+
+ECL_EXPORT int32_t GetDisassemblyLength(int32_t bus, int32_t addr)
+{
+	unsigned op, first, second;
+	int oplen;
+	return disasm_op(bus, addr, &op, &first, &second, &oplen);
+}
+
 // Export Save Data: each cartridge's battery-backed memory, and after it the
 // clock's registers for a cartridge with a clock, as Gambatte lays them
 // out: the game's name with .sav, and on a link machine "P2 " before it.

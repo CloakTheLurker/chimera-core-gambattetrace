@@ -515,6 +515,13 @@ box wpc-box t --frames 60 --memwatch exec:0:0x150 --memwatch read:0:0xC000 --mem
 check "watch:pc" "each hit says which instruction made it (GetMemoryCallbackPc): the execute hit's own address (0150), the last C002 write from INC (HL) at 01E5, the last C000 read from LD A,(\$C000) at 0231 (the pitch read, last each frame) - native and sandbox" \
 	sh -c "grep -Eq '^memcb-watch kind=0 scope=0 addr=150 hits=1 .*lastpc=150' '$work/wpc.out' && grep -Eq '^memcb-watch kind=1 scope=0 addr=c000 hits=[0-9]+ .*lastpc=231' '$work/wpc.out' && grep -Eq '^memcb-watch kind=2 scope=0 addr=c002 hits=60 .*lastpc=1e5' '$work/wpc.out' && grep -Eq '^memcb-watch kind=1 scope=0 addr=c000 hits=[0-9]+ .*lastpc=231' '$work/wpc-box.out' && grep -Eq '^memcb-watch kind=2 scope=0 addr=c002 hits=60 .*lastpc=1e5' '$work/wpc-box.out'"
 
+nat dis0 t --frames 60 --disassemble 0:0x150:8
+box dis0-box t --frames 60 --disassemble 0:0x150:8
+nat dis1 t --frames 60 --disassemble 0:0x1C0:3
+grep '^disasm' "$work/dis0.out" > "$work/dis0.lines"; grep '^disasm' "$work/dis0-box.out" > "$work/dis0-box.lines"
+check "disasm:basic" "the debugger's disassembly: from 0150 the test program's own start (DI; LD SP,\$FFFE; XOR A,A; LD (\$C000),A ...), each line's length stepping to the next instruction, and the CB page at 01C0 (SWAP A; LD B,A; LD A,\$10) - native and sandbox the same lines" \
+	sh -c "[ \"\$(cat '$work/dis0.lines')\" = \"\$(printf 'disasm 0150 1 DI\ndisasm 0151 3 LD SP,\$FFFE\ndisasm 0154 1 XOR A,A\ndisasm 0155 3 LD (\$C000),A\ndisasm 0158 3 LD (\$C001),A\ndisasm 015b 3 LD (\$C002),A\ndisasm 015e 3 LD (\$C003),A\ndisasm 0161 3 LD (\$C004),A')\" ] && cmp -s '$work/dis0.lines' '$work/dis0-box.lines' && grep -q '^disasm 01c0 2 SWAP A' '$work/dis1.out' && grep -q '^disasm 01c2 1 LD B,A' '$work/dis1.out' && grep -q '^disasm 01c3 2 LD A,\$10' '$work/dis1.out'"
+
 # ------------------------------------------------- what is refused
 mkdir -p "$work/none"
 printf '{"game":[]}' > "$work/none/slots"; printf '{}' > "$work/none/settings"
